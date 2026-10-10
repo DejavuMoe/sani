@@ -1,123 +1,109 @@
 # HTTP API
 
-<p class="lead">A versioned s.ee compatibility interface and an independent Sani management API, with an explicit tested scope.</p>
+<p class="lead">Sani's HTTP API: create and manage links, texts and files with tokens, and use the same instance's admin capabilities for settings, bulk operations and recovery.</p>
 
-## s.ee compatibility profile {#see}
-
-::: warning Version scope
-This page describes the Unreleased API refactor. v0.9.4 does not include these routes or schema 6; use its [versioned API reference](https://github.com/DejavuMoe/sani/blob/v0.9.4/docs/en/reference/api.md). Upgrade only with a build containing this refactor and the required backups.
+::: warning Version
+This page describes the Unreleased source. For v0.9.4 and earlier deployments, see the [API archive](./api-archive); consult the matching tag for older versions. Export JSON in the old admin app and take a complete database, file and configuration snapshot before upgrading. See [upgrade and rollback](../guide/operations#upgrade).
 :::
 
-External clients use `/api/v1`; the Sani admin app and extensions use `/api/admin/v1`. Old management routes are removed; existing tokens and sessions remain valid. Public `/{slug}`, `/p/{slug}`, file-origin `/{slug}/{filename}` and raw-text `/{slug}` addresses are preserved. See [upgrading](../guide/operations#upgrade).
+## Design and conventions {#design}
 
-**Profile: `sani-see-v1-2026-10-10`, limited to the 15 operations and behaviors listed here.** `make compat` sends direct HTTP requests to a real local server, without importing or depending on s.ee SDKs; `go test ./internal/server ./internal/store ./cmd/sani` checks protocol boundaries and failures. This is not a promise of every s.ee feature or future SDK compatibility.
+Resource categories and names such as `target_url` and `custom_slug` draw on [s.ee's API design](https://s.ee/docs/developers/api/). Sani defines its own protocol and needs no external SDK. Its specific choices are:
 
-| Research source only (not a dependency) | Version / revision |
-|---|---|
-| [Go](https://github.com/sdotee/sdk.go/tree/55538e26b495be6f321492724bb70d808ed32703) | `v1.3.2-0.20260815141744-55538e26b495` (source `Version = 1.5.0`, not a published v1.5.0 tag) |
-| [TypeScript](https://github.com/sdotee/sdk.ts/tree/a3b39dc3895d61127b0222f07812e4225d457f10) | npm `see-sdk@1.2.0`, `a3b39dc3895d61127b0222f07812e4225d457f10` |
+- `/api/v1` exposes 12 resource operations; `/api/admin/v1` provides settings, sessions, tokens, tag editing, bulk operations, import/export and recovery for the admin app. Both share SQLite, files, the cache, click aggregation and business rules. Admin operations address all resources by numeric ID; resource operations use slugs or stable file keys.
+- Following [HTTP method and status semantics](https://www.rfc-editor.org/rfc/rfc9110.html), POST creates with **201** and a `Location` header pointing to the public short URL or share page; PATCH partially updates with **200**; DELETE permanently removes with **204** and no response body. GET and HEAD never create or delete resources. Reads return 200; unsupported methods return **405** with `Allow`; unknown paths return **404**, after authentication.
+- `/api/v1` accepts exactly one `Authorization: Bearer sani_…` header. Raw tokens, repeated credentials, `X-Api-Key` and cookie fallback are rejected. Keep credentials out of URLs, as recommended by the [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html). A 401 includes `WWW-Authenticate: Bearer realm="Sani"`. Tokens grant full instance access; they are not private file passwords.
+- JSON success responses use `{"data":...}`; lists also include pagination fields. Errors share the admin shape `{"error":{"code":"slug_taken","message":"this slug is already in use"}}`. Use the actual HTTP status and stable `error.code`, not message text. Resource API responses use `Cache-Control: no-store` and reject cross-site browser requests.
+- Slugs share one global namespace with Unicode normalization and case-insensitive lookup. Configure `SANI_BASE_URL` or the saved base URL first, or resource creation returns `503 domain_unconfigured`. `domain` is optional; when supplied it must match the configured main host, including any port, case-insensitively. Full URLs, the files origin and arbitrary request hosts are not accepted. Old domains are neither guessed nor rewritten.
+- Public URLs remain `/{slug}`, `/p/{slug}`, files-origin `/{slug}/{filename}` and files-origin raw text `/{slug}`. Files have a stable random `key` that survives renames; `sha256` is the content digest. Shared bytes are served only from the separate `SANI_FILES_URL` origin.
+- Slug updates and deletes recheck identity inside the write transaction and return 404 after a concurrent rename to a different slug. PATCH preserves omitted fields; `title:""` clears the title, `expire_at:0` removes expiry, and `tag_ids:[]` clears tags. Empty targets, empty texts, empty updates and all JSON `null` values are rejected. Only submitted fields are validated; old data is not rewritten to fit new inputs.
 
-### Evidence and discrepancies
+Send `application/json`, at most **8 MiB**. Unknown or duplicate fields, invalid UTF-8 bytes and trailing JSON are rejected. URLs allow **8,192 bytes**; input titles allow **300 Unicode characters**, with whitespace collapsed on save. Slugs allow **64 Unicode characters**, using the [documented character rules](../guide/usage). Texts allow **1 MiB of UTF-8 bytes**, with `plain_text` and `source_code` formats (monospace display, no syntax highlighting). Tags accept at most five existing IDs. `expire_at` is Unix **seconds**: 0 means no expiry; other values must be in the future and at most `253402300799`. Storage still uses milliseconds. File `created_at` also uses seconds; admin timestamps use RFC 3339.
 
-Reviewed on 2026-10-10 against the [API directory](https://s.ee/docs/developers/api/), individual endpoint docs and pinned SDK source. No authenticated requests were made to the upstream service. Repository fixtures are Sani expectations, not captured upstream responses.
+Unimplemented inputs including `password`, `is_private` (even 0), `expiration_redirect_url` and `text_type:"markdown"` return 400 instead of silently creating public content. All shares are public. DELETE accepts no body; link/text deletion allows only an optional `domain` query parameter. Uploads accept one `file` part and optional `domain/custom_slug`, subject to the instance's file limit. Invalid trailing fields also remove the temporary upload.
 
-- The [introduction](https://s.ee/docs/developers/) describes Bearer, while both SDKs send raw `Authorization`. Sani accepts raw tokens, Bearer and `X-Api-Key`; empty or conflicting credentials fail. Invalid tokens never fall back to cookies. This interface does not accept cookie authentication.
-- [Generated examples](https://s.ee/docs/api/CreateShortUrl/) contain `code: 0`, `string` and `example.com` placeholders; the [SM.MS guide](https://s.ee/docs/developers/smms-compatibility/) shows numeric `200`. Sani deliberately returns numeric `200`, and string `"200"` for file deletion. Direct HTTP response assertions establish this local contract, not every live upstream business code.
-- [Tag docs](https://s.ee/docs/api/GetTags/) show nested envelopes; SDK types read `data.tags`. Sani uses the SDK shape. Updates return the resource's actual slug and URL; deletions return `data: null`, except file deletion, which omits `data`.
-- Required/default domains, required/omitted text titles and required/partial PUT fields conflict. Sani allows omitted domain and title on creation. PUT retains omitted fields, accepts an empty title, rejects empty targets/content. JSON null, duplicate/unknown fields and trailing JSON fail. Only changed fields are validated; old records are not rewritten to satisfy new-create limits.
-- TS Simple Mode serializes `tag_ids` as comma-separated IDs. Sani supports that form and rejects bracket arrays and repeated query parameters.
+```sh
+curl -i https://s.example.com/api/v1/links \
+  -H "Authorization: Bearer $SANI_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"target_url":"https://example.com/launch","custom_slug":"launch"}'
+# HTTP 201, Location: https://s.example.com/launch
+# {"data":{"slug":"launch","short_url":"https://s.example.com/launch"}}
 
-- Research found that the TS SDK defaults Content-Type to JSON. That is a client implementation detail; Sani does not integrate that SDK. Upload checks use standard FormData directly, sending multipart with a boundary.
+curl -X PATCH https://s.example.com/api/v1/links/launch \
+  -H "Authorization: Bearer $SANI_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Launch","expire_at":0}'
 
-### Shared limits
+curl -X DELETE https://s.example.com/api/v1/links/launch \
+  -H "Authorization: Bearer $SANI_TOKEN"
+# HTTP 204, empty body
+```
 
-JSON fields containing invalid UTF-8 bytes return 400 instead of silently saving replacement characters; a valid literal `�` is preserved. Slug-addressed updates and permanent deletes recheck identity inside the write transaction: a concurrent rename to a different slug returns 404 and preserves content and statistics. Stable file deletion keys continue to work after a rename.
+## Resource operations {#resources}
 
-Configure `SANI_BASE_URL` or the stored base URL first; otherwise return `503 domain_unconfigured`. Only its host (including a non-default port) is accepted, case-insensitively. URL strings, arbitrary request hosts, placeholder `s.ee`, and the files-origin host are rejected. Creation may omit the domain; updates, deletes and statistics must provide it. Slugs retain one global case-insensitive namespace; no cross-domain slug reuse or fabricated historical domain backfill.
-
-JSON requires `application/json`, limited to 8 MiB; uploads use multipart. `expire_at` is Unix **seconds**: `0` disables expiry, nonzero values must be in the future and at most `253402300799`. Stored timestamps remain milliseconds. Targets allow 2,000 Unicode characters and are also subject to Sani's 8,192-byte safety bound; titles allow 255 characters. Slugs retain Sani's character set and 64-character limit. Text retains a 1 MiB UTF-8 byte limit and supports only `plain_text` and `source_code` (Sani's monospace code display, without a syntax-highlighting guarantee). At most five existing tag IDs. Uploads retain the configured per-file limit.
-
-`password`, `expiration_redirect_url`, `text_type: "markdown"`, `is_private: 1` and unknown parameters fail with `400`; they never produce an unprotected resource with a success response. Out-of-profile paths such as `/usage`, private downloads, `/links`, `/texts`, `/token/check`, TUS, Bio and QR codes return `501`. Quotas and usage are not fabricated.
-
-Success: `{"code":200,"message":"success","data":...}`. Errors use actual HTTP 4xx/5xx, numeric `code` equal to that status, stable Sani identifier `error`, diagnostic `message`, and `success:false`. File-delete codes are always strings. Compatibility responses are not cached. HEAD returns 405 and never executes either mutating GET. Cross-site browser requests fail. Configure proxy logs to redact Simple Mode's `signature` query and file deletion paths; Sani itself does not log these credentials.
-
-| Method | Path | Profile |
+| Method | Path | HTTP |
 |---|---|---|
-| `POST` | `/api/v1/shorten` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/shorten` | [sani-see-v1-2026-10-10](#see) |
-| `PUT` | `/api/v1/shorten` | [sani-see-v1-2026-10-10](#see) |
-| `DELETE` | `/api/v1/shorten` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/domains` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/link/visit-stat` | [sani-see-v1-2026-10-10](#see) |
-| `POST` | `/api/v1/text` | [sani-see-v1-2026-10-10](#see) |
-| `PUT` | `/api/v1/text` | [sani-see-v1-2026-10-10](#see) |
-| `DELETE` | `/api/v1/text` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/text/domains` | [sani-see-v1-2026-10-10](#see) |
-| `POST` | `/api/v1/file/upload` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/files` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/file/delete/{hash}` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/file/domains` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/tags` | [sani-see-v1-2026-10-10](#see) |
+| `POST` | `/api/v1/links` | 201 |
+| `PATCH` | `/api/v1/links/{slug}` | 200 |
+| `DELETE` | `/api/v1/links/{slug}` | 204 |
+| `GET` | `/api/v1/links/{slug}/stats` | 200 |
+| `POST` | `/api/v1/texts` | 201 |
+| `PATCH` | `/api/v1/texts/{slug}` | 200 |
+| `DELETE` | `/api/v1/texts/{slug}` | 204 |
+| `POST` | `/api/v1/files` | 201 |
+| `GET` | `/api/v1/files` | 200 |
+| `DELETE` | `/api/v1/files/{key}` | 204 |
+| `GET` | `/api/v1/domains` | 200 |
+| `GET` | `/api/v1/tags` | 200 |
 
-`POST /api/v1/shorten`
+`POST /api/v1/links`
 
-Create a URL. Required `target_url`; optional `domain/custom_slug/title/expire_at/tag_ids`. Returns actual `slug/custom_slug/short_url`, HTTP 200.
+Requires `target_url`; optional `domain/custom_slug/title/expire_at/tag_ids`. Returns `data.slug/short_url`.
 
-`GET /api/v1/shorten`
+`PATCH /api/v1/links/{slug}`
 
-Simple Mode: required `url`, token may use `signature`; optional `domain/custom_slug/title/expire_at/tag_ids/json`. Plain-text short URL by default; `json=true` returns the create envelope. Errors remain JSON.
+Addresses a URL by path slug. Optional `domain/target_url/title/expire_at/tag_ids`; supply at least one field to change. Returns `data.slug/short_url` and invalidates cached values immediately. Rename through the admin ID endpoint.
 
-`PUT /api/v1/shorten`
+`DELETE /api/v1/links/{slug}`
 
-Required `domain/slug` identify a URL. Supply `target_url` and/or `title`. Returns actual slug and URL; cache invalidation is immediate.
+Permanently removes the URL and statistics and releases its slug. Not restorable. Repeating the deletion returns 404.
 
-`DELETE /api/v1/shorten`
+`GET /api/v1/links/{slug}/stats`
 
-Required `domain/slug`, URL resources only. Permanently removes the row and statistics, releases the slug, and invalidates public access. Not restorable through the admin app.
+Optional `domain/period` query. `period=day|month|all`, default `all`. Returns `data.visit_count`. Day means today in the instance timezone; month means the current calendar month. Day/month queries flush first and fail if persistence fails.
 
-`GET /api/v1/domains`
+`POST /api/v1/texts`
 
-Returns `data.domains`, a string array containing the configured main host.
+Requires `content`; optional `domain/custom_slug/title/expire_at/tag_ids/text_type`, default `plain_text`. Returns `data.slug/short_url` pointing to `/p/{slug}`.
 
-`GET /api/v1/link/visit-stat`
+`PATCH /api/v1/texts/{slug}`
 
-Required `domain/slug`; optional `period=daily|monthly|totally`, default all-time. Returns `data.visit_count`. Daily means today and monthly means the calendar month in the instance time zone. Day/month queries fail if click flushing fails.
+Addresses text by path slug. Optional `domain/content/title/expire_at/tag_ids/text_type`; supply at least one field to change. Returns `data.slug/short_url`. Omitted content preserves the original bytes.
 
-`POST /api/v1/text`
+`DELETE /api/v1/texts/{slug}`
 
-Required `content`; optional `domain/custom_slug/title/expire_at/tag_ids/text_type`. Defaults to plain text and returns the real `/p/{slug}` share URL.
+Permanently removes the text and statistics. Not restorable. Never deletes a URL or file as text.
 
-`PUT /api/v1/text`
+`POST /api/v1/files`
 
-Required `domain/slug`; supply `content` and/or `title`. Omitted content preserves original bytes. URL and file resources cannot be edited as text.
-
-`DELETE /api/v1/text`
-
-Required `domain/slug`. Permanently removes the text and statistics; cannot be restored.
-
-`GET /api/v1/text/domains`
-
-Returns the configured main host in `data.domains`.
-
-`POST /api/v1/file/upload`
-
-Upload one `file` or alias `smfile`; optional `domain/custom_slug/is_private` (only `0`). Streams to disk; invalid trailing form fields also remove temporary bytes and create no row. Returns `file_id/filename/size/mime_type/created_at/url/page/path/storename/hash/delete/upload_status/width/height`. `url` downloads from the files origin; `page` opens the main-origin share page. `hash` is a stable random deletion key, not SHA-256; deletion URLs still require a token. `created_at` is seconds, `upload_status=1`. Image dimensions are not inspected: `width/height=0`; image-dimension compatibility is not claimed.
+Multipart upload. Returns `data` containing `file_id` (admin numeric ID), `key` (stable 48-character hexadecimal identifier), `slug/filename/mime_type/size/sha256/created_at/url/page`. Size is bytes, url is the files-origin download URL, and page is the main-origin share page. Internal storage names and placeholder image dimensions are not returned.
 
 `GET /api/v1/files`
 
-Optional `page` (1–1000000, default 1); exactly 30 rows per page, ordered by creation time then ID descending. `data` is an array of upload-shaped objects, with `success:true`; empty pages return `[]`. Includes files uploaded by the admin app and older versions.
+Optional `page` query (1–1000000, default 1). Fixed 30-row pages, ordered by creation time then ID descending. Returns `{"data":[...],"page":1,"page_size":30}`, with upload-shaped entries. Empty pages contain `[]`. Includes legacy and admin uploads. Concurrent inserts can move page boundaries.
 
-`GET /api/v1/file/delete/{hash}`
+`DELETE /api/v1/files/{key}`
 
-Finds a file by its deletion key, with token authentication still required. Permanently removes the row and statistics; the existing sweeper later reclaims bytes. Returns `{"code":"200","message":"success","success":true}` without `data`.
+Uses the stable key; a Bearer token is still required. Permanently removes the row and statistics; the existing sweeper reclaims bytes asynchronously. GET/HEAD return 405 and never delete.
 
-`GET /api/v1/file/domains`
+`GET /api/v1/domains`
 
-Returns the main sharing host, not the files-origin host; empty array when file sharing is disabled.
+No parameters. Returns `data.domains` with the sole main host, plus `data.files_url`, the complete files origin or an empty string when disabled. Requires a configured main URL.
 
 `GET /api/v1/tags`
 
-Returns `data.tags`, each containing `id/name` only. Colors, counts and tag editing remain in the management API.
+No parameters. Returns `data.tags`, each with `id/name`. Colors, counts and tag editing are covered by admin operations below.
 
 ## Management conventions {#conventions}
 
@@ -125,8 +111,9 @@ Returns `data.tags`, each containing `id/name` only. Colors, counts and tag edit
 - **Authentication.** Session status, sign-in and first-run setup follow the public contracts below; other management operations require authentication. Scripts use an API token, sent as `Authorization: Bearer sani_…` or `X-Api-Key: sani_…`; the admin app uses a session cookie. Create tokens in Settings → API tokens; they have full access.
 - **Cross-site requests.** Requests a browser sends from another site are refused, based on the `Sec-Fetch-Site` and `Origin` headers browsers add. Scripts and command-line tools don’t send those headers and are unaffected.
 - **Times.** RFC 3339 in UTC, such as `2026-09-28T09:30:00Z`.
-- **Sizes.** Request bodies are limited to 1 MB; to 8 MB for text creation and link updates, so a text at its 1 MB limit fits even with JSON escapes; to 32 MB for imports; and for uploads to the [file size limit](./configuration#sani-max-file-mb) plus 1 MB for the form around it.
+- **Sizes.** Request bodies are limited to 1 MiB; to 8 MiB for text creation and link updates, so a text at its 1 MiB limit fits even with JSON escapes; to 32 MiB for imports; and for uploads to the [file size limit](./configuration#sani-max-file-mb) plus 1 MiB for the form around it.
 - **Caching.** JSON responses have `Cache-Control: no-store`.
+- **Validation.** Ordinary JSON requests for resource creation/updates, settings and sessions reject unknown fields and trailing data; multipart uploads reject unknown parts. These operations reject unsupported `password`, `is_private` or endpoint-inappropriate `domain` inputs. Import processes existing export files under its own [field-mapping rules](../guide/import-export), rather than the ordinary request field whitelist.
 - **Errors.** A failed request gets a matching HTTP status and the body below. `code` is stable and meant for programs; `message` is an English explanation for people and may change. The full list is under [Error codes](#errors).
 
 ```json
@@ -194,7 +181,7 @@ Returns `{"items":[{"id":1,"name":"work","color":"blue","count":3}],"total":8,"u
 
 `POST /api/admin/v1/tags`
 
-Send `{"name":"work","color":"blue"}`; returns `200` and a tag object. Names are trimmed and NFC-normalized, with 1–24 Unicode code points and no control characters. Lowercase names identify duplicates: an existing tag is returned without changing its name or color. Color defaults to `blue`; allowed values are `blue`, `green`, `amber`, `rose`, `neutral` or six-digit HEX such as `#5872a5`. The body limit is 4 KB and each instance holds at most 1,000 tags.
+Send `{"name":"work","color":"blue"}`; returns `200` and a tag object. Names are trimmed and NFC-normalized, with 1–24 Unicode code points and no control characters. Lowercase names identify duplicates: an existing tag is returned without changing its name or color. Color defaults to `blue`; allowed values are `blue`, `green`, `amber`, `rose`, `neutral` or six-digit HEX such as `#5872a5`. The body limit is 4 KiB and each instance holds at most 1,000 tags.
 
 Tags appear only in authenticated administration APIs and screens, never on visitor share pages.
 
@@ -426,7 +413,7 @@ A share’s `content`:
 { "text": "server {\n    listen 443 ssl;\n}\n", "format": "code", "slug": "nginx-conf" }
 ```
 
-`text` is required: at most 1 MB of UTF-8, and not only whitespace. It is stored as sent, line breaks and all. `format` defaults to `plain`. `slug`, `title`, `expiresAt`, `maxClicks` and `enabled` work as for [a link](#create). Returns `201` with the new [link](#link-object).
+`text` is required: at most 1 MiB of UTF-8, and not only whitespace. It is stored as sent, line breaks and all. `format` defaults to `plain`. `slug`, `title`, `expiresAt`, `maxClicks` and `enabled` work as for [a link](#create). Returns `201` with the new [link](#link-object).
 
 ### Share a file {#create-file}
 
@@ -484,7 +471,7 @@ CSV adds an apostrophe prefix to fields that could trigger spreadsheet formulas;
 
 `POST /api/admin/v1/import`
 
-The request body is the file itself: up to 32 MB and 100,000 links. Formats and rules are under [Import and export](../guide/import-export#import).
+The request body is the file itself: up to 32 MiB and 100,000 links. Formats and rules are under [Import and export](../guide/import-export#import).
 
 ```sh
 curl https://s.example.com/api/admin/v1/import \
@@ -691,12 +678,11 @@ Returns `200` with `ok`, for health checks.
 
 | Code | Status | Meaning |
 |---|---|---|
-| `unsupported_parameter` | 400 | Parameter is outside the compatibility profile; no mutation. |
+| `unsupported_parameter` | 400 | This endpoint does not support the parameter; no mutation. |
 | `invalid_parameter` | 400 | Invalid type, null, limit or query parameter. |
 | `domain_invalid` | 400 | Domain does not match the configured main host. |
 | `domain_unconfigured` | 503 | Configure the instance base URL first. |
-| `content_type` | 415 | Compatibility JSON requires application/json. |
-| `unsupported_endpoint` | 501 | Endpoint is outside the compatibility profile. |
+| `content_type` | 415 | Resource API JSON requires application/json. |
 | `bad_json` | 400 | The body isn’t a valid JSON object |
 | `cursor_invalid` | 400 | The pagination cursor is invalid |
 | `url_required` | 400 | The destination is missing |
@@ -715,7 +701,7 @@ Returns `200` with `ok`, for health checks.
 | `format_invalid` | 400 | `format` isn’t `plain` or `code` |
 | `kind_mismatch` | 400 | A field that doesn’t apply to this kind of link, like a `url` for a text, or a refresh of a share |
 | `file_required` | 400 | The upload has no `file` part, or the file is empty |
-| `upload_invalid` | 400 | The upload isn’t well-formed `multipart/form-data`, has more than one file, or a field over 4 KB |
+| `upload_invalid` | 400 | The upload isn’t well-formed `multipart/form-data`, has more than one file, or a field over 4 KiB |
 | `bulk_invalid` | 400 | A bulk change with an unknown `action`, or without 1 to 500 `ids` |
 | `base_url_invalid` | 400 | The domain should look like `https://s.example.com` |
 | `name_invalid` | 400 | The token name is empty or over 60 characters |
@@ -727,6 +713,7 @@ Returns `200` with `ok`, for health checks.
 | `unauthorized` | 401 | Not signed in, and no valid token |
 | `cross_origin` | 403 | A browser request from another site |
 | `setup_code` | 403 | Wrong setup code |
+| `method_not_allowed` | 405 | This path does not accept the method; see Allow. |
 | `not_found` | 404 | No such link, token or endpoint, or the deleted link can no longer be restored |
 | `slug_taken` | 409 | The slug is taken |
 | `already_setup` | 409 | A password is already set |
@@ -734,8 +721,8 @@ Returns `200` with `ok`, for health checks.
 | `password_env` | 409 | `SANI_PASSWORD` manages the password, so the API can’t change it |
 | `base_url_env` | 409 | `SANI_BASE_URL` fixes the short domain, so the API can’t change it |
 | `files_disabled` | 409 | No files domain is set, so files can’t be shared |
-| `too_large` | 413 | The request body is over its [limit](#conventions), such as an import file over 32 MB |
-| `text_too_large` | 413 | The text is over 1 MB |
+| `too_large` | 413 | The request body is over its [limit](#conventions), such as an import file over 32 MiB |
+| `text_too_large` | 413 | The text is over 1 MiB |
 | `config_env` | 409 | Setting fixed by environment |
 | `config_invalid` | 400 | Invalid creation settings |
 | `proxy_missing` | 409 | Dedicated proxy is not configured |

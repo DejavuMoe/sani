@@ -1,123 +1,109 @@
 # HTTP API
 
-<p class="lead">版本化的 s.ee 兼容接口与独立的 Sani 管理接口。兼容声明以明确的测试范围为准。</p>
+<p class="lead">Sani 自有 HTTP API：使用令牌创建和管理链接、文本与文件，使用同一实例的后台能力完成设置、批量操作和恢复。</p>
 
-## s.ee 兼容范围 {#see}
-
-::: warning 版本范围
-本页描述 Unreleased API 重构。v0.9.4 尚未包含这些路由和 schema 6，使用该版本时请查阅[对应版本的 API 文档](https://github.com/DejavuMoe/sani/blob/v0.9.4/docs/reference/api.md)。只有包含本次重构的构建才能按新版接口运行，升级前必须完成所要求的备份。
+::: warning 版本说明
+本页对应 Unreleased 源码。v0.9.4 及之前的部署请查看 [API 归档](./api-archive)，更早版本以对应 tag 为准。升级前必须完成后台 JSON 导出与数据库、文件、配置的完整备份，详见[升级与回滚](../guide/operations#upgrade)。
 :::
 
-对外接口使用 `/api/v1`，Sani 后台与扩展能力使用 `/api/admin/v1`。旧管理路由已移除，旧令牌与会话继续有效。网址 `/{slug}`、分享页 `/p/{slug}`、文件源 `/{slug}/{filename}` 与文本原文 `/{slug}` 保持不变。升级方法见[运维](../guide/operations#upgrade)。
+## 设计与约定 {#design}
 
-**兼容配置：`sani-see-v1-2026-10-10`，仅覆盖本页列出的 15 个操作及其限定行为。** `make compat` 直接向真实本地服务发送 HTTP 请求验证契约，不依赖或接入 s.ee SDK；HTTP 边界和故障场景由 `go test ./internal/server ./internal/store ./cmd/sani` 覆盖。不宣称兼容所有 s.ee 功能或未来 SDK。
+资源分类与 `target_url`、`custom_slug` 等命名借鉴了 [s.ee 的 API 设计](https://s.ee/docs/developers/api/)。协议由 Sani 自己定义，无需接入其 SDK。以下是 Sani 的具体设计：
 
-| 调研源码（仅供核对协议，不是依赖） | 版本 / 提交 |
-|---|---|
-| [Go](https://github.com/sdotee/sdk.go/tree/55538e26b495be6f321492724bb70d808ed32703) | `v1.3.2-0.20260815141744-55538e26b495` (source `Version = 1.5.0`, not a published v1.5.0 tag) |
-| [TypeScript](https://github.com/sdotee/sdk.ts/tree/a3b39dc3895d61127b0222f07812e4225d457f10) | npm `see-sdk@1.2.0`, `a3b39dc3895d61127b0222f07812e4225d457f10` |
+- `/api/v1` 提供 12 个资源操作；`/api/admin/v1` 提供后台需要的设置、会话、令牌、标签编辑、批量操作、导入导出和恢复等操作。两者共享 SQLite、文件目录、缓存、点击聚合与业务规则。后台可通过数字 ID 管理所有资源，资源 API 通过短码或稳定文件标识定位。
+- 遵循 [HTTP 方法和状态语义](https://www.rfc-editor.org/rfc/rfc9110.html)：POST 创建返回 **201**，`Location` 指向公开短链或分享页；PATCH 部分更新返回 **200**；DELETE 永久删除返回 **204**，没有响应体。GET 与 HEAD 不创建或删除资源。查询返回 200，错误方法返回 **405** 与 `Allow`，不存在的路径返回 **404**（均在鉴权后）。
+- `/api/v1` 只接受一个 `Authorization: Bearer sani_…` 请求头，拒绝原始令牌、重复凭据、`X-Api-Key` 和 Cookie 回退。不要把令牌放进 URL（参见 [OWASP REST 安全建议](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html)）。401 带 `WWW-Authenticate: Bearer realm="Sani"`。令牌具有完整实例权限，不是文件私有访问密码。
+- JSON 成功响应统一为 `{"data":...}`；列表另带分页字段。错误与后台共用 `{"error":{"code":"slug_taken","message":"this slug is already in use"}}`，实际 HTTP 状态承载成功或失败；程序应判断 `error.code`，不要解析说明文字。所有资源 API 响应 `Cache-Control: no-store`；拒绝浏览器跨站请求。
+- 一个全局短码空间，短码按 Unicode 规范化和大小写不敏感规则定位。新建前须设置 `SANI_BASE_URL` 或后台基础域名，否则返回 `503 domain_unconfigured`。`domain` 可省略；显式传入时只能是配置的主机名（含端口，忽略大小写），不能是完整 URL、文件源域名或任意请求 Host。不会猜测或改写旧域名。
+- 公开网址 `/{slug}`、分享页 `/p/{slug}`、文件源 `/{slug}/{filename}` 与文本原文 `/{slug}` 保持不变。文件使用稳定随机 `key`，改名后仍有效；`sha256` 才是内容摘要。文件字节仅从独立的 `SANI_FILES_URL` 提供。
+- 短码更新和删除在写事务中重新校验资源身份；并发改名为不同短码后返回 404。PATCH 省略字段保留原值，`title:""` 清空标题，`expire_at:0` 清除到期时间，`tag_ids:[]` 清空标签；空目标、空文本、空更新与所有 JSON `null` 均拒绝。只校验提交字段，不清洗旧数据。
 
-### 契约依据与差异
+JSON 使用 `application/json`，上限 **8 MiB**。拒绝未知字段、重复字段、非法 UTF-8 字节和尾随 JSON。网址上限 **8,192 字节**；标题输入上限 **300 个 Unicode 字符**，保存时合并多余空白；短码上限 **64 个 Unicode 字符**，字符集见[日常使用](../guide/usage)。文本上限 **1 MiB UTF-8 字节**，支持 `plain_text` 与 `source_code`（等宽显示，不做语法高亮）。最多五个既有标签 ID。`expire_at` 为 Unix **秒**，0 不过期，非零须在未来且不超过 `253402300799`；数据库仍为毫秒。返回的文件 `created_at` 也为秒；后台时间字段使用 RFC 3339。
 
-核对日期为 2026-10-10。依据为 [s.ee API 目录](https://s.ee/docs/developers/api/)、各操作文档及上述固定 SDK 源码。没有使用 s.ee 账号进行线上探测；仓库内的测试响应是 Sani 的预期输出，不是上游线上录制样本。
+`password`、`is_private`（包括 0）、`expiration_redirect_url`、`text_type:"markdown"` 等未实现参数返回 400，不会忽略参数后创建公开内容。当前所有分享都是公开的；不可用这些字段表达访问保护。DELETE 不接受请求体，短链和文本删除仅允许可选查询参数 `domain`。上传只接受一个 `file` 以及可选 `domain/custom_slug` 表单字段，受实例单文件上限约束；错误字段即使出现在文件之后也会清理临时文件。
 
-- [入门页](https://s.ee/docs/developers/)写 Bearer，两份 SDK 都发送原始 `Authorization`。本实例接受原始令牌、Bearer、`X-Api-Key`；多处凭据冲突或为空时拒绝，错误令牌绝不退回 Cookie。兼容接口不接受 Cookie。
-- [生成示例](https://s.ee/docs/api/CreateShortUrl/)中的 `code: 0`、`string` 和 `example.com` 是示例占位；[SM.MS 文档](https://s.ee/docs/developers/smms-compatibility/)展示数字 `200`。Sani 明确使用数字 `200`，文件删除使用字符串 `"200"`；这项本地契约经过直接 HTTP 响应断言，不等同于确认上游所有线上成功码。
-- [标签文档](https://s.ee/docs/api/GetTags/)展示多层嵌套，Go/TS 类型读取 `data.tags`。Sani 使用 `data.tags`；更新响应返回实际资源的短码与地址，删除返回 `data: null`，文件删除无 `data`。
-- 创建域名的“必填/默认值”、文本标题的“必填/omitempty”、PUT 的“必填/部分修改”互相不一致。本实例创建时允许省略域名及标题；PUT 保留省略字段、允许空标题、拒绝空目标/空文本；所有 JSON `null`、重复字段、未知字段与尾随 JSON 均拒绝。只验证修改的字段，旧记录不会因新建限制被清洗。
-- TS Simple Mode 把 `tag_ids` 序列化为逗号分隔，Sani 支持这一形式；不接受数组括号或重复查询参数。
+```sh
+curl -i https://s.example.com/api/v1/links \
+  -H "Authorization: Bearer $SANI_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"target_url":"https://example.com/launch","custom_slug":"launch"}'
+# HTTP 201, Location: https://s.example.com/launch
+# {"data":{"slug":"launch","short_url":"https://s.example.com/launch"}}
 
-- 调研时发现 TS SDK 默认发送 JSON Content-Type；这是客户端实现细节，Sani 不接入该 SDK。上传测试直接使用标准 FormData，发送带 boundary 的 multipart 请求。
+curl -X PATCH https://s.example.com/api/v1/links/launch \
+  -H "Authorization: Bearer $SANI_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Launch","expire_at":0}'
 
-### 所有兼容端点共用的边界
+curl -X DELETE https://s.example.com/api/v1/links/launch \
+  -H "Authorization: Bearer $SANI_TOKEN"
+# HTTP 204, empty body
+```
 
-JSON 字段含非法 UTF-8 字节时返回 400，不会静默替换后保存；合法的 `�` 字符仍可原样保存。短码定位的更新和永久删除在写事务内重新核验身份：若已被并发改名为不同短码，返回 404 并保留内容与统计。文件删除按稳定密钥定位，可在改名后继续使用。
+## 资源操作 {#resources}
 
-须先配置 `SANI_BASE_URL` 或后台的基础域名；未配置返回 `503 domain_unconfigured`。允许域名只有该配置的主机名（包含非默认端口），忽略大小写，不接受 URL、任意 Host、`s.ee` 占位域名或文件源域名。创建可省略，更新/删除/统计必须传入。仍为一个全局、大小写不敏感的短码空间，不支持跨域同名短码，也不回填虚构的历史域名。
-
-JSON 使用 `application/json`，上限 8 MiB；上传使用 multipart。时间输入 `expire_at` 是 Unix **秒**，`0` 表示不设到期，非零须在未来且不超过 `253402300799`；数据库继续保存毫秒。目标上限 2,000 个 Unicode 字符，同时受 Sani 8,192 字节安全限制；标题上限 255 字符；短码继续采用 Sani 的字符集和 64 字符上限。文本保持 1 MiB UTF-8 字节上限；只支持 `plain_text` 和 `source_code`（Sani 的等宽代码显示，不承诺语法着色）。标签最多五个既有 ID。上传继续受实例单文件上限约束。
-
-`password`、`expiration_redirect_url`、`text_type: "markdown"`、`is_private: 1` 和其他未知参数明确返回 `400`，不会创建看似受保护的公开资源。`/usage`、私有下载、`/links`、`/texts`、`/token/check`、TUS、Bio、二维码等范围外路径返回 `501`；不伪造配额或用量。
-
-成功响应：`{"code":200,"message":"success","data":...}`。错误用实际 HTTP 4xx/5xx，数字 `code` 等于 HTTP 状态，`error` 为 Sani 的稳定诊断标识，`message` 为说明，`success:false`。文件删除的 `code` 类型固定为字符串。所有兼容响应不缓存；HEAD 返回 405，尤其不会执行 GET 创建或删除。跨站浏览器请求被拒绝。反向代理必须对 Simple Mode 的 `signature` 查询和文件删除路径做脱敏；Sani 自身不记录这些凭据。
-
-| Method | Path | Profile |
+| Method | Path | HTTP |
 |---|---|---|
-| `POST` | `/api/v1/shorten` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/shorten` | [sani-see-v1-2026-10-10](#see) |
-| `PUT` | `/api/v1/shorten` | [sani-see-v1-2026-10-10](#see) |
-| `DELETE` | `/api/v1/shorten` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/domains` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/link/visit-stat` | [sani-see-v1-2026-10-10](#see) |
-| `POST` | `/api/v1/text` | [sani-see-v1-2026-10-10](#see) |
-| `PUT` | `/api/v1/text` | [sani-see-v1-2026-10-10](#see) |
-| `DELETE` | `/api/v1/text` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/text/domains` | [sani-see-v1-2026-10-10](#see) |
-| `POST` | `/api/v1/file/upload` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/files` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/file/delete/{hash}` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/file/domains` | [sani-see-v1-2026-10-10](#see) |
-| `GET` | `/api/v1/tags` | [sani-see-v1-2026-10-10](#see) |
+| `POST` | `/api/v1/links` | 201 |
+| `PATCH` | `/api/v1/links/{slug}` | 200 |
+| `DELETE` | `/api/v1/links/{slug}` | 204 |
+| `GET` | `/api/v1/links/{slug}/stats` | 200 |
+| `POST` | `/api/v1/texts` | 201 |
+| `PATCH` | `/api/v1/texts/{slug}` | 200 |
+| `DELETE` | `/api/v1/texts/{slug}` | 204 |
+| `POST` | `/api/v1/files` | 201 |
+| `GET` | `/api/v1/files` | 200 |
+| `DELETE` | `/api/v1/files/{key}` | 204 |
+| `GET` | `/api/v1/domains` | 200 |
+| `GET` | `/api/v1/tags` | 200 |
 
-`POST /api/v1/shorten`
+`POST /api/v1/links`
 
-创建短链。必填 `target_url`；可选 `domain/custom_slug/title/expire_at/tag_ids`。返回实际 `slug/custom_slug/short_url`，新建成功 HTTP 200。
+必填 `target_url`；可选 `domain/custom_slug/title/expire_at/tag_ids`。返回 `data.slug/short_url`。
 
-`GET /api/v1/shorten`
+`PATCH /api/v1/links/{slug}`
 
-Simple Mode：必填 `url`，令牌可用 `signature`；可选 `domain/custom_slug/title/expire_at/tag_ids/json`。默认纯文本短网址，`json=true` 返回创建响应。失败仍为 JSON。
+路径短码定位网址；可选 `domain/target_url/title/expire_at/tag_ids`，至少提交一个待修改字段。返回 `data.slug/short_url`，立即失效旧缓存。改名使用后台 ID 接口。
 
-`PUT /api/v1/shorten`
+`DELETE /api/v1/links/{slug}`
 
-通过必填 `domain/slug` 定位网址；可选 `target_url/title`，至少修改一个字段。返回实际短码和地址；更新立即失效缓存。
+永久删除网址及统计，释放短码，不可恢复。重复删除返回 404。
 
-`DELETE /api/v1/shorten`
+`GET /api/v1/links/{slug}/stats`
 
-必填 `domain/slug`，仅删除网址。永久删除记录及统计，释放短码，不可通过后台恢复；旧公开地址失效。
+可选查询 `domain/period`，`period=day|month|all`，默认 `all`。返回 `data.visit_count`。day 是实例时区今天，month 是当前自然月；日/月查询先刷盘，失败即返回错误。
 
-`GET /api/v1/domains`
+`POST /api/v1/texts`
 
-返回 `data.domains` 字符串数组，只有实例主域名。
+必填 `content`；可选 `domain/custom_slug/title/expire_at/tag_ids/text_type`。默认 `plain_text`。返回 `data.slug/short_url`，地址为 `/p/{slug}`。
 
-`GET /api/v1/link/visit-stat`
+`PATCH /api/v1/texts/{slug}`
 
-必填 `domain/slug`，可选 `period=daily|monthly|totally`（默认累计）。返回 `data.visit_count`；daily 为实例时区今天，monthly 为自然月；日/月查询刷盘失败即报错。
+路径短码定位文本；可选 `domain/content/title/expire_at/tag_ids/text_type`，至少一个待修改字段。返回 `data.slug/short_url`，省略内容时保留原始字节。
 
-`POST /api/v1/text`
+`DELETE /api/v1/texts/{slug}`
 
-必填 `content`；可选 `domain/custom_slug/title/expire_at/tag_ids/text_type`。默认普通文本，返回 `/p/{slug}` 真实分享地址。
+永久删除文本及统计，不可恢复。不会把网址或文件当作文本删除。
 
-`PUT /api/v1/text`
+`POST /api/v1/files`
 
-必填 `domain/slug`；可选 `content/title`，至少一个。省略内容时保留原始字节；不会把网址或文件当文本修改。
-
-`DELETE /api/v1/text`
-
-必填 `domain/slug`，永久删除文本及统计；不可恢复。
-
-`GET /api/v1/text/domains`
-
-返回文本分享可用主域名，结构为 `data.domains`。
-
-`POST /api/v1/file/upload`
-
-上传一个 `file` 或别名 `smfile`，可选 `domain/custom_slug/is_private`（仅 `0`）。流式接收，任何后置非法表单字段也会清理临时文件且不保存记录。返回 `file_id/filename/size/mime_type/created_at/url/page/path/storename/hash/delete/upload_status/width/height`。`url` 为文件源下载地址，`page` 为主域分享页；`hash` 为稳定随机删除密钥，绝非 SHA-256；删除 URL 仍需令牌。`created_at` 为秒，`upload_status=1`，未解析图像尺寸时 `width/height=0`，不承诺图像尺寸兼容。
+multipart 上传。返回 `data` 对象：`file_id`（后台数字 ID）、`key`（48 位十六进制稳定标识）、`slug/filename/mime_type/size/sha256/created_at/url/page`。size 为字节，url 是文件源下载地址，page 是主域分享页。不返回内部存储文件名或虚构的图像尺寸。
 
 `GET /api/v1/files`
 
-可选 `page`（1–1000000，默认 1），每页固定 30 条，按创建时间及 ID 降序。`data` 是与上传相同结构的数组，带 `success:true`；空页是 `[]`。包含后台和旧版上传的文件。
+可选查询 `page`（1–1000000，默认 1），每页 30 条，按创建时间及 ID 降序。返回 `{"data":[...],"page":1,"page_size":30}`，每项与上传相同；空页为 `[]`，包含旧版和后台上传文件。并发插入可能移动分页边界。
 
-`GET /api/v1/file/delete/{hash}`
+`DELETE /api/v1/files/{key}`
 
-以删除密钥定位且仍需令牌，永久删除文件记录与统计，现有文件回收器异步清理字节。返回 `{"code":"200","message":"success","success":true}`；无 `data`。
+按稳定 key 定位，仍须 Bearer 令牌。永久删除记录及统计；字节由现有回收器异步清理。GET/HEAD 返回 405，绝不会触发删除。
 
-`GET /api/v1/file/domains`
+`GET /api/v1/domains`
 
-返回文件分享的主域名；不是文件源域名。未配置文件源时返回空数组。
+无参数。返回 `data.domains`（唯一主域名数组）和 `data.files_url`（文件源完整 URL，未配置时为空字符串）。须先配置主域名。
 
 `GET /api/v1/tags`
 
-返回 `data.tags` 数组，每项只有 `id/name`；颜色、数量和标签编辑在管理 API。
+无参数。返回 `data.tags` 数组，每项为 `id/name`。颜色、计数与标签编辑见下文后台操作。
 
 ## 管理接口约定 {#conventions}
 
@@ -125,8 +111,9 @@ Simple Mode：必填 `url`，令牌可用 `signature`；可选 `domain/custom_sl
 - **身份认证**：会话状态、登录和首次初始化按下文公开契约处理，其余管理操作需鉴权。自动化调用使用 API 令牌，在请求头中传入 `Authorization: Bearer sani_…` 或 `X-Api-Key: sani_…`；管理前端使用会话 Cookie。令牌可在后台 设置 → API 令牌 中生成，具备完全管理权限。
 - **跨站防护**：浏览器发起的跨站请求会被自动拦截（通过检查浏览器附带的 `Sec-Fetch-Site` 与 `Origin` 头）。脚本与命令行工具不发送此类浏览器标头，不受影响。
 - **时间格式**：统一采用 RFC 3339 格式的 UTC 时间戳，如 `2026-09-28T09:30:00Z`。
-- **请求体积限制**：常规 JSON 请求体上限 1 MB。文本创建与链接更新接口上限 8 MiB（确保可容纳经过大量转义的 1 MB 纯文本）；导入接口上限 32 MB；文件上传上限为 [单文件上限](./configuration#sani-max-file-mb) 额外附加 1 MB 表单开销。
+- **请求体积限制**：常规 JSON 请求体上限 1 MiB。文本创建与链接更新接口上限 8 MiB（确保可容纳经过大量转义的 1 MiB 纯文本）；导入接口上限 32 MiB；文件上传上限为 [单文件上限](./configuration#sani-max-file-mb) 额外附加 1 MiB 表单开销。
 - **缓存策略**：JSON 响应返回 `Cache-Control: no-store`。
+- **输入校验**：资源创建/更新、设置、会话等常规 JSON 请求拒绝未知字段和尾随数据；multipart 上传拒绝未知表单字段。这些操作不会忽略 `password`、`is_private` 或不属于该接口的 `domain` 等参数后返回成功。导入处理已有导出文件，单独遵循[字段映射规则](../guide/import-export)，不使用常规请求的字段白名单。
 - **错误响应格式**：出现异常时返回对应 HTTP 状态码与结构化错误体。其中 `code` 为机器可读的持久标识，程序逻辑应以此为准；`message` 为人类可读说明。完整码表见[错误码](#errors)。
 
 ```json
@@ -194,7 +181,7 @@ curl https://s.example.com/api/admin/v1/links \
 
 `POST /api/admin/v1/tags`
 
-请求 `{"name":"工作","color":"blue"}`，返回 `200` 和标签对象。名称去除首尾空白并做 NFC 规范化，限定 1–24 个 Unicode 码点，不允许控制字符；按小写名称去重。同名请求返回已有标签，不改变原名称与颜色。`color` 可省略，默认为 `blue`；可选 `blue`、`green`、`amber`、`rose`、`neutral` 或六位 HEX（如 `#5872a5`）。请求体上限 4 KB，每个实例最多 1,000 个标签。
+请求 `{"name":"工作","color":"blue"}`，返回 `200` 和标签对象。名称去除首尾空白并做 NFC 规范化，限定 1–24 个 Unicode 码点，不允许控制字符；按小写名称去重。同名请求返回已有标签，不改变原名称与颜色。`color` 可省略，默认为 `blue`；可选 `blue`、`green`、`amber`、`rose`、`neutral` 或六位 HEX（如 `#5872a5`）。请求体上限 4 KiB，每个实例最多 1,000 个标签。
 
 标签只在鉴权后的管理 API 与界面中展示，访客分享页不包含标签。
 
@@ -427,7 +414,7 @@ curl https://s.example.com/api/admin/v1/links \
 { "text": "server {\n    listen 443 ssl;\n}\n", "format": "code", "slug": "nginx-conf" }
 ```
 
-`text` 必填，最多 1 MB 的 UTF-8 文本，不能只有空白，换行等内容按原样保存。`format` 默认 `plain`。`slug`、`title`、`expiresAt`、`maxClicks` 和 `enabled` 与[创建链接](#create)相同。成功时返回 `201` 和新建的[链接对象](#link-object)。
+`text` 必填，最多 1 MiB 的 UTF-8 文本，不能只有空白，换行等内容按原样保存。`format` 默认 `plain`。`slug`、`title`、`expiresAt`、`maxClicks` 和 `enabled` 与[创建链接](#create)相同。成功时返回 `201` 和新建的[链接对象](#link-object)。
 
 ### 分享文件 {#create-file}
 
@@ -485,7 +472,7 @@ CSV 对可能触发电子表格公式的字段添加单引号前缀；重新导�
 
 `POST /api/admin/v1/import`
 
-请求体是文件本身，最大 32 MB，最多 100,000 条链接。支持的格式和规则见[导入与导出](../guide/import-export#import)。
+请求体是文件本身，最大 32 MiB，最多 100,000 条链接。支持的格式和规则见[导入与导出](../guide/import-export#import)。
 
 ```sh
 curl https://s.example.com/api/admin/v1/import \
@@ -692,12 +679,11 @@ curl https://s.example.com/api/admin/v1/import \
 
 | 错误码 | 状态码 | 含义 |
 |---|---|---|
-| `unsupported_parameter` | 400 | 参数不在兼容范围，未执行写入。 |
+| `unsupported_parameter` | 400 | 当前接口不支持该参数，未执行写入。 |
 | `invalid_parameter` | 400 | 参数类型、空值、范围或查询参数不合法。 |
 | `domain_invalid` | 400 | 域名与实例主域名不符。 |
 | `domain_unconfigured` | 503 | 请先配置实例基础域名。 |
-| `content_type` | 415 | 兼容 JSON 请求须使用 application/json。 |
-| `unsupported_endpoint` | 501 | 接口不在兼容范围。 |
+| `content_type` | 415 | 资源 API 的 JSON 请求须使用 application/json。 |
 | `bad_json` | 400 | 请求体不是合法的 JSON 对象 |
 | `cursor_invalid` | 400 | 分页游标无效 |
 | `url_required` | 400 | 缺少目标网址 |
@@ -716,7 +702,7 @@ curl https://s.example.com/api/admin/v1/import \
 | `format_invalid` | 400 | `format` 不是 `plain` 或 `code` |
 | `kind_mismatch` | 400 | 字段不适用于这种链接，比如给文本传 `url`，或者对分享重新获取标题 |
 | `file_required` | 400 | 上传里没有 `file` 部分，或者文件是空的 |
-| `upload_invalid` | 400 | 上传不是格式正确的 `multipart/form-data`、包含多个文件，或者某个字段超过 4 KB |
+| `upload_invalid` | 400 | 上传不是格式正确的 `multipart/form-data`、包含多个文件，或者某个字段超过 4 KiB |
 | `bulk_invalid` | 400 | 批量修改的 `action` 不认识，或者 `ids` 不是 1 到 500 条 |
 | `base_url_invalid` | 400 | 域名格式不对，应该形如 `https://s.example.com` |
 | `name_invalid` | 400 | 令牌名称为空，或者超过 60 个字符 |
@@ -728,6 +714,7 @@ curl https://s.example.com/api/admin/v1/import \
 | `unauthorized` | 401 | 没有登录，也没有提供有效的令牌 |
 | `cross_origin` | 403 | 浏览器从其他网站发来的请求 |
 | `setup_code` | 403 | 设置码错误 |
+| `method_not_allowed` | 405 | 当前路径不接受该方法；支持的方法见 Allow。 |
 | `not_found` | 404 | 链接、令牌或接口不存在，或者删除的链接已经无法恢复 |
 | `slug_taken` | 409 | 短码已被占用 |
 | `already_setup` | 409 | 已经设置过密码 |
@@ -735,8 +722,8 @@ curl https://s.example.com/api/admin/v1/import \
 | `password_env` | 409 | 密码由 `SANI_PASSWORD` 管理，不能通过 API 修改 |
 | `base_url_env` | 409 | 短链接域名由 `SANI_BASE_URL` 固定，不能通过 API 修改 |
 | `files_disabled` | 409 | 没有设置文件域名，不能分享文件 |
-| `too_large` | 413 | 请求体超过[上限](#conventions)，比如导入的文件超过 32 MB |
-| `text_too_large` | 413 | 文本超过 1 MB |
+| `too_large` | 413 | 请求体超过[上限](#conventions)，比如导入的文件超过 32 MiB |
+| `text_too_large` | 413 | 文本超过 1 MiB |
 | `config_env` | 409 | 设置由环境变量固定 |
 | `config_invalid` | 400 | 创建默认值不合法 |
 | `proxy_missing` | 409 | 未配置专用代理 |
