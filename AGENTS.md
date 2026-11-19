@@ -2,6 +2,14 @@
 
 A self-hosted link shortener: one Go binary with the Svelte admin app embedded, one SQLite file. Keep it small: new features have to earn their place, and statistics stay simple on purpose.
 
+## Git commits
+
+Every commit you create in this repository must end with a trailer block containing exactly one `Co-Authored-By` trailer. Use this exact line.
+
+```text
+Co-Authored-By: DeepSeek v4.1 Flash Codex (1M context) <noreply@openai.com>
+```
+
 ## Commands
 
 Toolchain versions are pinned in `mise.toml` (Go, Node, pnpm).
