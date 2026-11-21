@@ -7,7 +7,7 @@ A self-hosted link shortener: one Go binary with the Svelte admin app embedded, 
 Every commit you create in this repository must end with a trailer block containing exactly one `Co-Authored-By` trailer. Use this exact line.
 
 ```text
-Co-Authored-By: DeepSeek v4.1 Flash Codex (1M context) <noreply@openai.com>
+Co-Authored-By: Codex with DeepSeek v4.1 Flash (1M context) <noreply@openai.com>
 ```
 
 ## Commands
