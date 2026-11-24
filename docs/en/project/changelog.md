@@ -2,6 +2,10 @@
 
 <p class="lead">Every release’s changes are recorded here. Versions follow <a href="./versioning">semantic versioning</a>; from v1.0.0, documented public contracts stay compatible within each major version. Breaking changes include upgrade instructions here.</p>
 
+## Unreleased
+
+- The version under Settings → About links to GitHub: release builds open their release page, development builds the repository.
+
 ## v2.0.1
 
 2026-11-19 · Fix bulk deletion undo, form popover placement, link exports and startup on an occupied port.

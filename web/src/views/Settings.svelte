@@ -23,6 +23,12 @@
 
   const config = $derived(session.config);
 
+  // A release build links to its own release notes; dev and git-describe builds to the repository.
+  const repoUrl = 'https://github.com/DejavuMoe/sani';
+  function versionUrl(version: string): string {
+    return /^v\d+\.\d+\.\d+$/.test(version) ? `${repoUrl}/releases/tag/${version}` : repoUrl;
+  }
+
   // Short domain
   let baseUrl = $state(session.config?.baseUrlSource === 'setting' ? session.config.baseUrl : '');
   let baseBusy = $state(false);
@@ -519,7 +525,9 @@
     <header><h2>{t('settings.about')}</h2></header>
     <div class="body">
       <dl class="about">
-        <div><dt>{t('settings.version')}</dt><dd class="mono">{config?.version ?? '–'}</dd></div>
+        <div><dt>{t('settings.version')}</dt><dd class="mono">
+            {#if config?.version}<a class="version-link" href={versionUrl(config.version)} target="_blank" rel="noopener">{config.version}</a>{:else}–{/if}
+          </dd></div>
         <div><dt>{t('settings.timezone')}</dt><dd class="mono">{config?.timezone ?? '–'}</dd></div>
         <div>
           <dt>{t('settings.files')}</dt>
@@ -946,6 +954,9 @@
     line-height: 1.6;
     color: var(--text-3);
   }
+
+  .version-link { color:var(--text); text-decoration:underline; text-decoration-color:var(--line-3); text-underline-offset:3px; }
+  .version-link:hover { text-decoration-color:currentColor; }
 
   .about dd {
     font-family: var(--font-mono);
