@@ -21,6 +21,18 @@
   import { session } from '../lib/session.svelte';
   import { toasts } from '../lib/toast.svelte';
 
+  type AsyncActionState =
+    | { kind: 'idle' }
+    | { kind: 'busy' }
+    | { kind: 'saved' }
+    | { kind: 'error'; message: string };
+
+  type ImportState =
+    | { kind: 'idle' }
+    | { kind: 'importing' }
+    | { kind: 'done'; result: ImportResult }
+    | { kind: 'error'; message: string };
+
   const config = $derived(session.config);
 
   // A release build links to its own release notes; dev and git-describe builds to the repository.
@@ -31,22 +43,21 @@
 
   // Short domain
   let baseUrl = $state(session.config?.baseUrlSource === 'setting' ? session.config.baseUrl : '');
-  let baseBusy = $state(false);
-  let baseError = $state('');
+  let baseState = $state<AsyncActionState>({ kind: 'idle' });
+  const baseBusy = $derived(baseState.kind === 'busy');
+  const baseError = $derived(baseState.kind === 'error' ? baseState.message : '');
 
   async function saveBase(e: SubmitEvent) {
     e.preventDefault();
-    baseBusy = true;
-    baseError = '';
+    baseState = { kind: 'busy' };
     try {
       session.config = await api.setBaseUrl(baseUrl.trim() || null);
       baseUrl = session.config.baseUrlSource === 'setting' ? session.config.baseUrl : '';
+      baseState = { kind: 'saved' };
       toasts.success(t('settings.domainSaved'));
       links.load();
     } catch (err) {
-      baseError = errorText(err instanceof ApiError ? err.code : 'unknown');
-    } finally {
-      baseBusy = false;
+      baseState = { kind: 'error', message: errorText(err instanceof ApiError ? err.code : 'unknown') };
     }
   }
 
@@ -62,9 +73,10 @@
   })));
   let excludeConfusable = $state(untrack(() => session.config?.excludeConfusable ?? true));
   let maxFileMB = $state(untrack(() => String((session.config?.maxFileSize ?? 99_000_000) / 1_000_000)));
-  let defaultsBusy = $state(false);
-  let defaultsError = $state('');
-  let defaultsSaved = $state(false);
+  let defaultsState = $state<AsyncActionState>({ kind: 'idle' });
+  const defaultsBusy = $derived(defaultsState.kind === 'busy');
+  const defaultsError = $derived(defaultsState.kind === 'error' ? defaultsState.message : '');
+  const defaultsSaved = $derived(defaultsState.kind === 'saved');
   const locked = (key: keyof Config['configSources']) => config?.configSources[key] === 'env';
   const validInteger = (value: string, min: number, max: number) => /^\d+$/.test(value) && +value >= min && +value <= max;
   const maxFileValid = $derived(locked('maxFileSize') || validInteger(maxFileMB, 1, 4096));
@@ -81,15 +93,17 @@
   const defaultsChanged = $derived(Object.keys(defaultsPatch).length > 0);
   const shortShare = $derived(lengthFields.some(([key]) => key !== 'slugLength' && validInteger(lengths[key], 3, 32) && +lengths[key] < 10));
   function editDefaults() {
-    defaultsError = ''; defaultsSaved = false;
+    defaultsState = { kind: 'idle' };
   }
   async function saveDefaults(e: SubmitEvent) {
     e.preventDefault(); if (defaultsBusy || !defaultsValid || !defaultsChanged) return;
-    defaultsBusy = true; defaultsError = ''; defaultsSaved = false;
+    defaultsState = { kind: 'busy' };
     try {
-      session.config = await api.setConfig(defaultsPatch); defaultsSaved = true;
-    } catch (err) { defaultsError = errorText(err instanceof ApiError ? err.code : 'unknown'); }
-    finally { defaultsBusy = false; }
+      session.config = await api.setConfig(defaultsPatch);
+      defaultsState = { kind: 'saved' };
+    } catch (err) {
+      defaultsState = { kind: 'error', message: errorText(err instanceof ApiError ? err.code : 'unknown') };
+    }
   }
   // Tokens
   const tokensRes = new Resource<Token[]>();
@@ -97,8 +111,9 @@
   const tokensLoading = $derived(tokensRes.loading);
   const tokensFailed = $derived(tokensRes.failed);
   let tokenName = $state('');
-  let tokenBusy = $state(false);
-  let tokenError = $state('');
+  let tokenState = $state<AsyncActionState>({ kind: 'idle' });
+  const tokenBusy = $derived(tokenState.kind === 'busy');
+  const tokenError = $derived(tokenState.kind === 'error' ? tokenState.message : '');
   let revealed = $state<Token | null>(null);
   let confirming = $state<number | null>(null);
   let confirmTimer: ReturnType<typeof setTimeout> | undefined;
@@ -115,18 +130,16 @@
   async function createToken(e: SubmitEvent) {
     e.preventDefault();
     if (tokens === null || tokensLoading || tokensFailed || tokenBusy) return;
-    if (!tokenName.trim()) return void (tokenError = t('err.name_invalid'));
-    tokenBusy = true;
-    tokenError = '';
+    if (!tokenName.trim()) { tokenState = { kind: 'error', message: t('err.name_invalid') }; return; }
+    tokenState = { kind: 'busy' };
     try {
       const tok = await api.createToken(tokenName.trim());
       revealed = tok;
       tokensRes.value = [{ ...tok, token: undefined }, ...(tokens ?? [])];
       tokenName = '';
+      tokenState = { kind: 'idle' };
     } catch (err) {
-      tokenError = errorText(err instanceof ApiError ? err.code : 'unknown');
-    } finally {
-      tokenBusy = false;
+      tokenState = { kind: 'error', message: errorText(err instanceof ApiError ? err.code : 'unknown') };
     }
   }
 
@@ -161,25 +174,27 @@
   const bookmarklet = `javascript:(()=>{window.open('${location.origin}/admin/new?url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title),'sani','popup,width=480,height=560')})()`;
 
   // Import
-  let importing = $state(false);
-  let importResult = $state<ImportResult | null>(null);
-  let importError = $state('');
+  let importState = $state<ImportState>({ kind: 'idle' });
+  const importing = $derived(importState.kind === 'importing');
+  const importResult = $derived(importState.kind === 'done' ? importState.result : null);
+  const importError = $derived(importState.kind === 'error' ? importState.message : '');
   let dragOver = $state(false);
   let fileInput = $state<HTMLInputElement>();
 
   async function importFile(file: File | undefined) {
     if (!file) return;
-    importing = true;
-    importError = '';
-    importResult = null;
+    importState = { kind: 'importing' };
     try {
-      importResult = await api.importLinks(await file.text());
+      const result = await api.importLinks(await file.text());
+      importState = { kind: 'done', result };
       links.load();
       links.refreshOverview();
     } catch (err) {
-      importError = err instanceof ApiError && err.code === 'import_unreadable' ? `${t('err.import_unreadable')}: ${err.message}` : errorText(err instanceof ApiError ? err.code : 'unknown');
+      const message = err instanceof ApiError && err.code === 'import_unreadable'
+        ? `${t('err.import_unreadable')}: ${err.message}`
+        : errorText(err instanceof ApiError ? err.code : 'unknown');
+      importState = { kind: 'error', message };
     } finally {
-      importing = false;
       if (fileInput) fileInput.value = '';
     }
   }
@@ -193,22 +208,21 @@
   // Password
   let current = $state('');
   let next = $state('');
-  let pwBusy = $state(false);
-  let pwError = $state('');
+  let pwState = $state<AsyncActionState>({ kind: 'idle' });
+  const pwBusy = $derived(pwState.kind === 'busy');
+  const pwError = $derived(pwState.kind === 'error' ? pwState.message : '');
 
   async function changePassword(e: SubmitEvent) {
     e.preventDefault();
-    pwError = '';
-    if ([...next].length < 8) return void (pwError = t('err.password_short'));
-    pwBusy = true;
+    if ([...next].length < 8) { pwState = { kind: 'error', message: t('err.password_short') }; return; }
+    pwState = { kind: 'busy' };
     try {
       await api.changePassword(current, next);
       current = next = '';
+      pwState = { kind: 'saved' };
       toasts.success(t('settings.passwordChanged'));
     } catch (err) {
-      pwError = errorText(err instanceof ApiError ? err.code : 'unknown');
-    } finally {
-      pwBusy = false;
+      pwState = { kind: 'error', message: errorText(err instanceof ApiError ? err.code : 'unknown') };
     }
   }
 

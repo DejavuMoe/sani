@@ -1,9 +1,9 @@
-export interface ToastAction {
+interface ToastAction {
   label: string;
   run: () => void;
 }
 
-export interface Toast {
+interface Toast {
   id: number;
   message: string;
   detail?: string;

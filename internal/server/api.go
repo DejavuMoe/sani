@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -196,9 +197,35 @@ const (
 
 type authKey struct{}
 
+type principalKind uint8
+
+const (
+	principalSession principalKind = iota + 1
+	principalToken
+)
+
 type principal struct {
-	session []byte // hash of the session secret, for cookie logins
-	token   *store.Token
+	kind      principalKind
+	session   []byte // hash of the session secret, for cookie logins
+	token     *store.Token
+	tokenHash []byte // hash of the API token secret
+}
+
+func (p *principal) SessionHash() []byte {
+	if p == nil || p.kind != principalSession {
+		return nil
+	}
+	return p.session
+}
+
+func (p *principal) OwnerKey() string {
+	if p == nil {
+		return ""
+	}
+	if p.kind == principalToken {
+		return "t:" + hex.EncodeToString(p.tokenHash)
+	}
+	return "s:" + hex.EncodeToString(p.session)
 }
 
 // requireAuth admits requests with a valid session cookie or API token.
@@ -217,7 +244,8 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*principa
 	ctx := r.Context()
 	now := time.Now()
 	if secret := apiToken(r); secret != "" {
-		t, err := s.store.TokenByHash(ctx, auth.HashSecret(secret))
+		hash := auth.HashSecret(secret)
+		t, err := s.store.TokenByHash(ctx, hash)
 		if err != nil {
 			return nil, false
 		}
@@ -226,7 +254,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*principa
 				s.log.Warn("touch token", "err", err)
 			}
 		}
-		return &principal{token: t}, true
+		return &principal{kind: principalToken, token: t, tokenHash: hash}, true
 	}
 	c, err := r.Cookie(sessionCookie)
 	if err != nil || c.Value == "" {
@@ -243,7 +271,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*principa
 			s.setSessionCookie(w, r, c.Value, sessionTTL)
 		}
 	}
-	return &principal{session: hash}, true
+	return &principal{kind: principalSession, session: hash}, true
 }
 
 func apiToken(r *http.Request) string {

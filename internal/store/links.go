@@ -120,7 +120,9 @@ func scanLink(row scanner) (*Link, error) {
 	if l.Kind != KindURL {
 		l.Content = &c
 	}
-	if err := json.Unmarshal([]byte(tags), &l.Tags); err != nil {
+	if tags == "[]" {
+		l.Tags = []int64{}
+	} else if err := json.Unmarshal([]byte(tags), &l.Tags); err != nil {
 		return nil, err
 	}
 	return &l, nil
@@ -267,6 +269,28 @@ type Patch struct {
 	RefreshMeta  bool // refresh an automatic title without replacing a manual title
 }
 
+// NextMetaState computes the next title and MetaState for a link given its
+// current state and an incoming Patch. Shared by link creation and updates.
+func NextMetaState(kind Kind, curURL, curTitle string, curMeta MetaState, p Patch) (string, MetaState) {
+	title, state := curTitle, curMeta
+	if p.Title != nil {
+		title, state = *p.Title, MetaManual
+	}
+	if kind != KindURL {
+		return title, state
+	}
+	clearedTitle := p.Title != nil && *p.Title == ""
+	changedURL := p.URL != nil && *p.URL != curURL
+	autoRefresh := p.Title == nil && curMeta != MetaManual && (p.RefreshMeta || changedURL)
+	if clearedTitle || autoRefresh {
+		if p.FetchMeta || p.RefreshMeta {
+			return "", MetaPending
+		}
+		return "", MetaFailed
+	}
+	return title, state
+}
+
 // UpdateLink applies p and returns the link before and after the change.
 func (s *Store) UpdateLink(ctx context.Context, id int64, p Patch, now int64) (before, after *Link, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
@@ -299,18 +323,7 @@ func (s *Store) UpdateLink(ctx context.Context, id int64, p Patch, now int64) (b
 		}
 		// Decide from the row read under the write transaction: a caller's
 		// earlier snapshot may predate an owner-provided title.
-		title, state := before.Title, before.Meta
-		if p.Title != nil {
-			title, state = *p.Title, MetaManual
-		}
-		changedURL := p.URL != nil && *p.URL != before.URL
-		if before.Kind == KindURL && (p.Title != nil && *p.Title == "" ||
-			p.Title == nil && before.Meta != MetaManual && (p.RefreshMeta || changedURL)) {
-			title, state = "", MetaFailed
-			if p.FetchMeta || p.RefreshMeta {
-				state = MetaPending
-			}
-		}
+		title, state := NextMetaState(before.Kind, before.URL, before.Title, before.Meta, p)
 		if title != before.Title || state != before.Meta {
 			set("title", title)
 			set("meta", state)
@@ -588,7 +601,7 @@ func (s *Store) ListLinks(ctx context.Context, q ListQuery) (*ListResult, error)
 		args = append(args, *q.Kind)
 	}
 	if q.Search != "" {
-		where = append(where, `(instr(sani_search_key(l.slug), ?) > 0 OR instr(sani_search_key(l.url), ?) > 0
+		where = append(where, `(instr(l.slug_key, ?) > 0 OR instr(sani_search_key(l.url), ?) > 0
 			OR instr(sani_search_key(l.title), ?) > 0 OR instr(sani_search_key(c.name), ?) > 0)`)
 		args = append(args, q.Search, q.Search, q.Search, q.Search)
 	}
@@ -671,11 +684,6 @@ func (s *Store) StoredFiles(ctx context.Context) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-// AllLinks returns every live link that redirects, oldest first.
-func (s *Store) AllLinks(ctx context.Context) ([]*Link, error) {
-	return allLinks(ctx, s.r)
-}
-
 // ExportLinks reads live redirects and the tag catalog from the same snapshot.
 func (s *Store) ExportLinks(ctx context.Context) ([]*Link, []Tag, error) {
 	tx, err := s.r.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -735,23 +743,85 @@ type ImportResult struct {
 func (s *Store) ImportLinks(ctx context.Context, items []*Link, gen func() string) (*ImportResult, error) {
 	res := &ImportResult{}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		claimLookup, err := tx.PrepareContext(ctx, `SELECT id, deleted_at FROM links WHERE slug_key = ?`)
+		if err != nil {
+			return err
+		}
+		defer claimLookup.Close()
+		claimDelete, err := tx.PrepareContext(ctx, `DELETE FROM links WHERE id = ?`)
+		if err != nil {
+			return err
+		}
+		defer claimDelete.Close()
+		insertStmt, err := tx.PrepareContext(ctx, `INSERT INTO links
+			(kind, slug, slug_key, url, host, title, meta, redirect, enabled, expires_at, max_clicks,
+			 clicks, last_click_at, created_at, updated_at, password)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer insertStmt.Close()
+		insertTagStmt, err := tx.PrepareContext(ctx, `INSERT INTO link_tags (link_id, tag_id, position) VALUES (?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer insertTagStmt.Close()
+
+		tagCache := map[string]int64{}
 		for _, l := range items {
 			generated := l.Slug == ""
 			for attempt := 0; ; attempt++ {
 				if generated {
 					l.Slug = gen()
 				}
-				err := claimSlug(ctx, tx, links.Key(l.Slug), 0, !generated)
+				key := links.Key(l.Slug)
+				var holder, deletedAt int64
+				err := claimLookup.QueryRowContext(ctx, key).Scan(&holder, &deletedAt)
+				switch {
+				case errors.Is(err, sql.ErrNoRows):
+					err = nil
+				case err != nil:
+				case deletedAt != 0 && !generated:
+					_, err = claimDelete.ExecContext(ctx, holder)
+				default:
+					err = ErrSlugTaken
+				}
 				if err == nil {
 					l.Tags = nil
 					for _, imported := range l.ImportTags {
-						tag, err := createTag(ctx, tx, imported.Name, imported.Color)
-						if err != nil {
-							return err
+						name, color, nerr := NormalizeTag(imported.Name, imported.Color)
+						if nerr != nil {
+							return nerr
 						}
-						l.Tags = append(l.Tags, tag.ID)
+						tkey := strings.ToLower(name)
+						tid, ok := tagCache[tkey]
+						if !ok {
+							tag, cerr := createTag(ctx, tx, name, color)
+							if cerr != nil {
+								return cerr
+							}
+							tid = tag.ID
+							tagCache[tkey] = tid
+						}
+						l.Tags = append(l.Tags, tid)
 					}
-					err = insertLink(ctx, tx, l)
+					if !ValidTagIDs(l.Tags) {
+						return ErrTagsInvalid
+					}
+					execRes, ierr := insertStmt.ExecContext(ctx,
+						l.Kind, l.Slug, key, l.URL, l.Host, l.Title, l.Meta, l.Redirect, l.Enabled,
+						l.ExpiresAt, l.MaxClicks, l.Clicks, l.LastClickAt, l.CreatedAt, l.UpdatedAt, l.Password)
+					if isUniqueViolation(ierr) {
+						err = ErrSlugTaken
+					} else if ierr != nil {
+						err = ierr
+					} else if l.ID, err = execRes.LastInsertId(); err == nil {
+						for pos, tid := range l.Tags {
+							if _, err = insertTagStmt.ExecContext(ctx, l.ID, tid, pos); err != nil {
+								break
+							}
+						}
+					}
 				}
 				if errors.Is(err, ErrSlugTaken) {
 					if generated && attempt < 16 {

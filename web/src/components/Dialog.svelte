@@ -13,16 +13,24 @@
     onclose,
   }: { open?: boolean; title: string; width?: number; children: Snippet; dismissible?: boolean; onclose?: () => void } = $props();
 
+  type DialogLifecycle = 'closed' | 'open' | 'suspended';
+
   let dialog = $state<HTMLDialogElement>();
-  let suspendedClose = false;
+  let lifecycle: DialogLifecycle = 'closed';
 
   $effect(() => {
     if (!dialog) return;
-    if (open && session.state === 'ready' && !dialog.open) dialog.showModal();
-    if ((!open || session.state !== 'ready') && dialog.open) {
+    const ready = session.model.kind === 'ready';
+    if (open && ready) {
+      if (!dialog.open) dialog.showModal();
+      lifecycle = 'open';
+    } else if (open && !ready) {
       // Closing a native modal releases Login without discarding its draft.
-      suspendedClose = session.state !== 'ready';
-      dialog.close();
+      lifecycle = 'suspended';
+      if (dialog.open) dialog.close();
+    } else {
+      lifecycle = 'closed';
+      if (dialog.open) dialog.close();
     }
   });
 </script>
@@ -33,8 +41,10 @@
   style:width="min({width}px, calc(100vw - 32px))"
   aria-label={title}
   onclose={() => {
-    if (suspendedClose) { suspendedClose = false; return; }
-    open = false; onclose?.();
+    if (lifecycle === 'suspended') return;
+    lifecycle = 'closed';
+    open = false;
+    onclose?.();
   }}
   oncancel={(e) => { if (!dismissible) e.preventDefault(); }}
   onclick={(e) => {

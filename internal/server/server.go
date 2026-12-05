@@ -72,9 +72,7 @@ type Server struct {
 
 	settings                    atomic.Pointer[runtimeSettings]
 	settingsMu                  sync.Mutex
-	metaTestMu                  sync.Mutex
-	metaTesting                 bool
-	metaTestNext                time.Time
+	metaTest                    cooldownGate
 	directFetcher, proxyFetcher *meta.Fetcher
 	uploadsMu                   sync.Mutex
 	uploads                     map[string]*uploadSession
@@ -121,6 +119,7 @@ func New(opt Options, st *store.Store, rec *clicks.Recorder, fetcher *meta.Fetch
 		jobSlots:  make(chan struct{}, 3),
 		downloads: make(chan struct{}, maxDownloads),
 		share:     template.Must(template.New("share").Parse(sharePage)),
+		metaTest:  cooldownGate{wait: 5 * time.Second},
 	}
 	if opt.FilesURL != "" {
 		_, s.filesHost, _ = strings.Cut(opt.FilesURL, "://")
@@ -164,15 +163,19 @@ func (s *Server) loadTarget(ctx context.Context, key string) (*cache.Entry, erro
 	if err != nil {
 		return nil, err
 	}
+	loc := links.Location(t.URL)
 	e := &cache.Entry{
 		ID:        t.ID,
 		Kind:      uint8(t.Kind),
-		Location:  links.Location(t.URL),
+		Location:  loc,
 		Code:      t.Redirect,
 		Enabled:   t.Enabled,
 		ExpiresAt: t.ExpiresAt,
 		MaxClicks: t.MaxClicks,
 		Password:  t.Password,
+	}
+	if e.IsURL() {
+		e.LocationHdr = []string{loc}
 	}
 	e.Clicks = s.clicks.Counter(t.ID, t.Clicks)
 	return e, nil
@@ -304,14 +307,14 @@ func (s *Server) requestOrigin(r *http.Request) string {
 	return scheme + "://" + host
 }
 
-func (s *Server) baseSource() string {
+func (s *Server) baseSource() BaseSource {
 	switch {
 	case s.opt.BaseURL != "":
-		return "env"
+		return BaseSourceEnv
 	case *s.storedBase.Load() != "":
-		return "setting"
+		return BaseSourceSetting
 	}
-	return "request"
+	return BaseSourceRequest
 }
 
 // clientIP identifies a client for rate limiting.

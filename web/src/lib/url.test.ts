@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { displayParts, extractURL, looksLikeURL, sameSlug, slugProblem, stripScheme } from './url';
+import { displayParts, extractURL, sameSlug, slugProblem, stripScheme } from './url';
 
-describe('looksLikeURL', () => {
-  it('accepts what the server accepts', () => {
+describe('extractURL', () => {
+  it('accepts direct URLs that the server accepts', () => {
     for (const s of [
       'https://example.com',
       'http://localhost:3000/x',
@@ -13,18 +13,16 @@ describe('looksLikeURL', () => {
       'weixin://dl/business',
       'https://例子.中国/路径',
     ]) {
-      expect(looksLikeURL(s), s).toBe(true);
+      expect(extractURL(s), s).toBe(s);
     }
   });
 
-  it('rejects prose and fragments', () => {
+  it('rejects prose and fragments without URLs', () => {
     for (const s of ['', 'hello', 'hello world', 'two words.com', 'not a url at all']) {
-      expect(looksLikeURL(s), s).toBe(false);
+      expect(extractURL(s), s).toBeNull();
     }
   });
-});
 
-describe('extractURL', () => {
   it('pulls the link out of shared text', () => {
     expect(extractURL('Look at this https://example.com/a?b=1 — neat')).toBe('https://example.com/a?b=1');
     expect(extractURL('这篇文章不错：https://mp.weixin.qq.com/s/abc，推荐')).toBe('https://mp.weixin.qq.com/s/abc');

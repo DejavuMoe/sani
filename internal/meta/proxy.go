@@ -17,7 +17,10 @@ import (
 	"golang.org/x/net/proxy"
 )
 
-var errProxy = errors.New("metadata proxy connection failed")
+var (
+	errProxy     = errors.New("metadata proxy connection failed")
+	fakeIPPrefix = netip.MustParsePrefix("198.18.0.0/15")
+)
 
 // NewProxy tunnels to a locally verified IP; the HTTP transport retains the
 // original Host and TLS server name. NO_PROXY never applies to this transport.
@@ -61,7 +64,7 @@ func (d *proxyTunnel) dialContext(ctx context.Context, network, address string) 
 	for _, ip := range ips {
 		// Fake-IP resolvers need the hostname at the proxy; strict pinning cannot
 		// safely support them. The legacy environment transport stays unchanged.
-		if !Public(ip) || netip.MustParsePrefix("198.18.0.0/15").Contains(ip.Unmap()) {
+		if !Public(ip) || fakeIPPrefix.Contains(ip.Unmap()) {
 			return nil, ErrBlocked
 		}
 	}

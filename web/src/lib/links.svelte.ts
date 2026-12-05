@@ -11,11 +11,13 @@ import {
   type Overview,
   type Sort,
   type Tag,
+  type TagCatalog,
   type TagColor,
   type TagFilter,
   type UploadResume,
 } from './api';
 import { errorText, t } from './i18n.svelte';
+import { Resource } from './resource.svelte';
 import { toasts } from './toast.svelte';
 import { lookupKey } from './key';
 
@@ -31,6 +33,12 @@ export const MAX_PICK = 500;
 type ListPhase = 'loading' | 'ready' | 'failed';
 type SyncState = 'idle' | 'refreshing' | 'paging' | 'pagingFailed' | 'refreshFailed' | 'held';
 
+/** Mutually exclusive row/bulk interaction state.
+ * In browse mode, editingId !== null always implies expandedId === editingId. */
+export type InteractionMode =
+  | { mode: 'browse'; expandedId: number | null; editingId: number | null }
+  | { mode: 'pick'; busy: boolean; anchor: number | null };
+
 class LinksStore {
   items = $state<Link[]>([]);
   total = $state(0);
@@ -40,19 +48,44 @@ class LinksStore {
   /** Show only links of this kind; null shows all of them. */
   kind = $state<LinkKind | null>(null);
   tag = $state<TagFilter>(null);
-  tags = $state<Tag[]>([]);
-  allCount = $state(0);
-  untaggedCount = $state(0);
-  tagsLoaded = $state(false);
-  tagsFailed = $state(false);
-  private tagSeq = 0;
+  readonly tagCatalog = new Resource<TagCatalog>();
   managingTags = $state(false);
+
+  get tags(): Tag[] { return this.tagCatalog.value?.items ?? []; }
+  set tags(items: Tag[]) {
+    this.tagCatalog.value = {
+      items,
+      total: this.tagCatalog.value?.total ?? 0,
+      untagged: this.tagCatalog.value?.untagged ?? 0,
+    };
+  }
+  readonly tagById = $derived(new Map(this.tags.map((tag) => [tag.id, tag])));
+  get allCount(): number { return this.tagCatalog.value?.total ?? 0; }
+  get untaggedCount(): number { return this.tagCatalog.value?.untagged ?? 0; }
+  get tagsLoaded(): boolean { return this.tagCatalog.value !== null; }
+  set tagsLoaded(loaded: boolean) {
+    if (!loaded) {
+      this.tagCatalog.reset();
+    } else if (this.tagCatalog.value === null) {
+      this.tagCatalog.value = { items: [], total: 0, untagged: 0 };
+      this.tagCatalog.phase = 'ready';
+    }
+  }
+  get tagsFailed(): boolean { return this.tagCatalog.failed; }
+  set tagsFailed(failed: boolean) {
+    this.tagCatalog.phase = failed ? 'failed' : this.tagCatalog.value !== null ? 'ready' : 'idle';
+  }
 
   async deleteTag(id: number) {
     await api.deleteTag(id);
-    ++this.tagSeq;
+    this.tagCatalog.invalidate();
     ++this.revision;
-    this.tags = this.tags.filter(tag => tag.id !== id);
+    if (this.tagCatalog.value) {
+      this.tagCatalog.value = {
+        ...this.tagCatalog.value,
+        items: this.tagCatalog.value.items.filter(tag => tag.id !== id),
+      };
+    }
     this.items = this.items.map(link => ({ ...link, tags: link.tags.filter(tag => tag !== id) }));
     if (this.tag === id) this.tag = null;
     await this.refresh();
@@ -60,28 +93,19 @@ class LinksStore {
   }
 
   async refreshTags() {
-    const seq = ++this.tagSeq;
-    try {
-      const catalog = await api.tags();
-      if (seq !== this.tagSeq) return;
-      this.tags = catalog.items;
-      this.allCount = catalog.total;
-      this.untaggedCount = catalog.untagged;
-      this.tagsLoaded = true;
-      this.tagsFailed = false;
-    } catch { if (seq === this.tagSeq) this.tagsFailed = true; }
+    await this.tagCatalog.run((signal) => api.tags(signal));
   }
 
   async addTag(name: string, color: TagColor) {
     const tag = await api.createTag(name, color);
-    ++this.tagSeq; // an older catalog request must not hide a just-created tag
+    this.tagCatalog.invalidate(); // an older catalog request must not hide a just-created tag
     if (!this.tags.some(t => t.id === tag.id)) this.tags = [...this.tags, tag];
     return tag;
   }
 
   async editTag(id: number, name: string, color: TagColor) {
     const tag = await api.updateTag(id, name, color);
-    ++this.tagSeq;
+    this.tagCatalog.invalidate();
     this.tags = this.tags.map(t => t.id === id ? tag : t);
     return tag;
   }
@@ -130,10 +154,15 @@ class LinksStore {
   get moreFailed() { return this.phase === 'ready' && this.sync === 'pagingFailed'; }
   get refreshFailed() { return this.phase === 'ready' && this.sync === 'refreshFailed'; }
   get refreshing() { return this.phase === 'ready' && this.sync === 'refreshing'; }
-  overviewFailed = $state(false);
+  readonly overviewResource = new Resource<Overview>();
+  get overview(): Overview | null { return this.overviewResource.value; }
+  set overview(value: Overview | null) {
+    this.overviewResource.value = value;
+    this.overviewResource.phase = value !== null ? 'ready' : 'idle';
+  }
+  get overviewFailed(): boolean { return this.overviewResource.failed; }
   // Race guards: older requests must not publish over newer work.
   private refreshSeq = 0;
-  private overviewSeq = 0;
   get stale() { return this.loading || this.failed; }
 
   constructor() {
@@ -142,17 +171,29 @@ class LinksStore {
     });
   }
 
-  private expanded = $state<number | null>(null);
-  private editing = $state<number | null>(null);
-  get expandedId() { return this.expanded; }
-  set expandedId(id: number | null) {
-    if (id === this.expanded) return;
-    editor.request(() => { this.editing = null; this.expanded = id; });
+  interaction = $state<InteractionMode>({ mode: 'browse', expandedId: null, editingId: null });
+
+  get expandedId(): number | null {
+    return this.interaction.mode === 'browse' ? this.interaction.expandedId : null;
   }
-  get editingId() { return this.editing; }
+  set expandedId(id: number | null) {
+    if (id === this.expandedId) return;
+    editor.request(() => {
+      this.interaction = { mode: 'browse', expandedId: id, editingId: null };
+    });
+  }
+  get editingId(): number | null {
+    return this.interaction.mode === 'browse' ? this.interaction.editingId : null;
+  }
   set editingId(id: number | null) {
-    if (id === this.editing) return;
-    editor.request(() => { this.editing = id; });
+    if (id === this.editingId) return;
+    editor.request(() => {
+      if (id !== null) {
+        this.interaction = { mode: 'browse', expandedId: id, editingId: id };
+      } else if (this.interaction.mode === 'browse') {
+        this.interaction = { mode: 'browse', expandedId: this.interaction.expandedId, editingId: null };
+      }
+    });
   }
   selectedId = $state<number | null>(null);
   /** Links to highlight briefly: just created or restored. */
@@ -160,16 +201,12 @@ class LinksStore {
   /** Links being deleted, so only they animate out of the list. */
   leaving = new SvelteSet<number>();
 
-  overview = $state<Overview | null>(null);
-
   /** Selection mode: rows toggle a checkbox instead of opening. */
-  picking = $state(false);
+  get picking(): boolean { return this.interaction.mode === 'pick'; }
   /** Links checked for a bulk action. */
   picked = new SvelteSet<number>();
-  /** Where a shift-click range starts. */
-  private anchor: number | null = null;
   /** A bulk request is in flight. */
-  busy = $state(false);
+  get busy(): boolean { return this.interaction.mode === 'pick' && this.interaction.busy; }
 
   // Race guards for query changes and local writes, independent of UI state.
   private seq = 0;
@@ -185,8 +222,8 @@ class LinksStore {
     ++this.seq;
     ++this.revision;
     ++this.refreshSeq;
-    ++this.overviewSeq;
-    ++this.tagSeq;
+    this.tagCatalog.reset();
+    this.overviewResource.reset();
     this.items = [];
     this.total = 0;
     this.next = null;
@@ -194,26 +231,15 @@ class LinksStore {
     this.sort = 'created';
     this.kind = null;
     this.tag = null;
-    this.tags = [];
-    this.allCount = 0;
-    this.untaggedCount = 0;
-    this.tagsLoaded = false;
-    this.tagsFailed = false;
     this.managingTags = false;
     this.hasData = false;
     this.phase = 'loading';
     this.sync = 'idle';
-    this.overviewFailed = false;
-    this.overview = null;
-    this.expanded = null;
-    this.editing = null;
+    this.interaction = { mode: 'browse', expandedId: null, editingId: null };
     this.selectedId = null;
     this.fresh.clear();
     this.leaving.clear();
-    this.picking = false;
     this.picked.clear();
-    this.anchor = null;
-    this.busy = false;
   }
 
   async load() {
@@ -234,7 +260,9 @@ class LinksStore {
       this.phase = 'ready';
       // Checked links the new view doesn't show would be acted on unseen.
       this.picked.clear();
-      this.anchor = null;
+      if (this.interaction.mode === 'pick') {
+        this.interaction = { ...this.interaction, anchor: null };
+      }
       if (this.selectedId !== null && !res.items.some((l) => l.id === this.selectedId)) this.selectedId = null;
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return;
@@ -324,13 +352,7 @@ class LinksStore {
 
   async refreshOverview() {
     void this.refreshTags();
-    const seq = ++this.overviewSeq;
-    try {
-      const overview = await api.overview(30);
-      if (seq !== this.overviewSeq) return;
-      this.overview = overview;
-      this.overviewFailed = false;
-    } catch { if (seq === this.overviewSeq) this.overviewFailed = true; }
+    await this.overviewResource.run(() => api.overview(30));
   }
 
   private flash(id: number) {
@@ -363,13 +385,14 @@ class LinksStore {
       if (this.editingId === link.id && editor.check?.() && !fromEditor) { this.sync = 'held'; return; }
       this.items = this.items.filter(l => l.id !== link.id);
       this.total = Math.max(0, this.total - 1);
-      if (this.expandedId === link.id) this.expanded = null;
-      if (this.editingId === link.id) this.editing = null;
+      if (this.expandedId === link.id || this.editingId === link.id) {
+        this.interaction = { mode: 'browse', expandedId: null, editingId: null };
+      }
       if (this.selectedId === link.id) this.selectedId = null;
       this.picked.delete(link.id);
       return;
     }
-    const tags = this.tagsLoaded && !this.tagsFailed ? link.tags.filter(id => this.tags.some(tag => tag.id === id)) : link.tags;
+    const tags = this.tagsLoaded && !this.tagsFailed ? link.tags.filter(id => this.tagById.has(id)) : link.tags;
     this.items[i] = { ...link, tags, spark: link.spark ?? prev.spark };
   }
 
@@ -487,15 +510,12 @@ class LinksStore {
   startPicking() {
     if (this.stale) return;
     if (editor.check?.()) { editor.request(() => this.startPicking()); return; }
-    this.picking = true;
-    this.expandedId = null;
-    this.editingId = null;
+    this.interaction = { mode: 'pick', busy: false, anchor: null };
   }
 
   stopPicking() {
-    this.picking = false;
     this.picked.clear();
-    this.anchor = null;
+    this.interaction = { mode: 'browse', expandedId: null, editingId: null };
   }
 
   /** Check or uncheck a link; with range, everything from the last one clicked. */
@@ -503,17 +523,17 @@ class LinksStore {
     if (this.stale) return;
     if (!this.picking && editor.check?.()) { editor.request(() => this.togglePick(id, range)); return; }
     if (!this.picking) this.startPicking();
-    if (!this.picking) return;
+    if (this.interaction.mode !== 'pick') return;
     const ids = this.items.map((l) => l.id);
     const to = ids.indexOf(id);
-    const from = range && this.anchor !== null ? ids.indexOf(this.anchor) : -1;
+    const from = range && this.interaction.anchor !== null ? ids.indexOf(this.interaction.anchor) : -1;
     const span = from < 0 ? [id] : ids.slice(Math.min(from, to), Math.max(from, to) + 1);
     const on = !this.picked.has(id);
     for (const x of span) {
       if (!on) this.picked.delete(x);
       else if (this.picked.size < MAX_PICK) this.picked.add(x);
     }
-    this.anchor = id;
+    this.interaction = { ...this.interaction, anchor: id };
   }
 
   /** Check every loaded link, or none when they already are. */
@@ -533,12 +553,16 @@ class LinksStore {
       editor.request(() => { void this.bulk(action); });
       return;
     }
-    this.busy = true;
+    if (this.interaction.mode === 'pick') {
+      this.interaction = { ...this.interaction, busy: true };
+    }
     try {
       if (action === 'delete') await this.bulkDelete(targets);
       else await this.bulkSwitch(action, targets);
     } finally {
-      this.busy = false;
+      if (this.interaction.mode === 'pick') {
+        this.interaction = { ...this.interaction, busy: false };
+      }
     }
   }
 

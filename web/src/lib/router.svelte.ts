@@ -4,9 +4,9 @@ import { editor } from './editor.svelte';
  * is a client route.
  */
 
-export const BASE = '/admin';
+const BASE = '/admin';
 
-export type RouteName = 'links' | 'settings' | 'new';
+type RouteName = 'links' | 'settings' | 'new';
 
 function parse(): { name: RouteName; params: URLSearchParams } {
   const path = location.pathname.replace(/\/+$/, '');

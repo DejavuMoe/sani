@@ -111,7 +111,7 @@ func TestFinishDrainsRequestsAndReportsFailedFlush(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), "final click flush: disk full") {
 					t.Fatalf("failure not reported: %v", err)
 				}
-				if rec.Pending(l.ID) != 1 {
+				if rec.Total(l.ID, 0) != 1 {
 					t.Fatal("failed final batch was lost")
 				}
 				return
