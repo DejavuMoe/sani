@@ -1,10 +1,12 @@
 package server
 
 import (
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -153,4 +155,67 @@ func TestSecurityInvariants(t *testing.T) {
 			t.Fatal("Dockerfile must pin gcr.io/distroless/static-debian13:nonroot by sha256 digest")
 		}
 	})
+}
+
+// TestLinksTableExportSchemaCoverage ensures every column in the SQLite links
+// table is either carried by exportLink (Sani JSON export/import) or explicitly
+// classified as internal-only. Prevents silent data loss when adding new link
+// columns.
+func TestLinksTableExportSchemaCoverage(t *testing.T) {
+	e := newEnv(t, Options{})
+	db := e.openDB()
+
+	exported := map[string]bool{}
+	rt := reflect.TypeOf(exportLink{})
+	for i := range rt.NumField() {
+		tag := strings.Split(rt.Field(i).Tag.Get("json"), ",")[0]
+		if tag == "" || tag == "-" {
+			continue
+		}
+		// Normalize camelCase JSON tags (e.g. expiresAt) to snake_case SQLite names.
+		var b strings.Builder
+		for _, r := range tag {
+			if r >= 'A' && r <= 'Z' {
+				b.WriteByte('_')
+				b.WriteRune(r + ('a' - 'A'))
+			} else {
+				b.WriteRune(r)
+			}
+		}
+		exported[b.String()] = true
+	}
+
+	// Columns intentionally excluded from portable Sani JSON link export.
+	internalOnly := map[string]bool{
+		"id":            true,
+		"kind":          true,
+		"slug_key":      true,
+		"host":          true,
+		"meta":          true,
+		"icon":          true,
+		"last_click_at": true,
+		"updated_at":    true,
+		"deleted_at":    true,
+	}
+
+	rows, err := db.Query("PRAGMA table_info(links)")
+	if err != nil {
+		t.Fatalf("PRAGMA table_info(links): %v", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, ctype string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			t.Fatalf("scan table_info: %v", err)
+		}
+		if !exported[name] && !internalOnly[name] {
+			t.Errorf("links.%s is neither in exportLink nor allowlisted as internalOnly; wire it into export/import or classify it explicitly", name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate table_info: %v", err)
+	}
 }
