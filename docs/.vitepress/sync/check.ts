@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { benchmark } from '../data/benchmark.ts';
 import { groups } from '../pages.ts';
 import { buildCompose, buildProxy, buildService, type BuilderInput, type Built } from './builder.ts';
-import { apiRoutes, commands, docsRoot, envVars, errorCodes, latestVersion, read, release, reservedSlugs } from './source.ts';
+import { apiRoutes, commands, docsRoot, envVars, errorCodes, exists, latestVersion, read, release, repoRoot, reservedSlugs } from './source.ts';
 
 export interface Check {
   id: 'pages' | 'config' | 'readme' | 'api' | 'errors' | 'cli' | 'reserved' | 'benchmark' | 'builder' | 'release' | 'assets' | 'behavior';
@@ -258,6 +258,163 @@ function checkBuilder(): Check {
   return { id: 'builder', count: domains.length * 4, problems };
 }
 
+/** Every external `uses:` in `.github/**\/*.yml` must be pinned to a 40-hex commit SHA. */
+export function actionPinProblems(file: string, yaml: string): string[] {
+  const problems: string[] = [];
+  const lines = yaml.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*#/.test(line)) continue;
+    const match = /^\s*(?:-\s*)?uses:\s*(.+)$/.exec(line);
+    if (!match) continue;
+    const raw = match[1].trim();
+    let ref = raw;
+    if (raw.startsWith("'") || raw.startsWith('"')) {
+      const quote = raw[0];
+      const end = raw.indexOf(quote, 1);
+      ref = end > 0 ? raw.slice(1, end).trim() : raw.slice(1).trim();
+    } else {
+      ref = raw.replace(/\s+#.*$/, '').trim();
+    }
+    if (!ref || ref.startsWith('./')) continue;
+    if (!/@[0-9a-f]{40}$/.test(ref)) {
+      problems.push(`${file}:${i + 1}: external action \`${ref}\` must be pinned to a 40-hex commit SHA`);
+    }
+  }
+  return problems;
+}
+
+function githubYamlFiles(): string[] {
+  const root = join(repoRoot, '.github');
+  if (!existsSync(root)) return [];
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const full = join(dir, name);
+      if (statSync(full).isDirectory()) walk(full);
+      else if (/\.ya?ml$/i.test(name)) out.push(relative(repoRoot, full).replaceAll('\\', '/'));
+    }
+  };
+  walk(root);
+  return out.sort();
+}
+
+/** Dev servers in Makefile, web/vite.config.* and docs/package.json must bind 127.0.0.1 only. */
+export function devServerBindingProblems(files: {
+  makefile: string;
+  viteConfigs: Record<string, string>;
+  docsPackageJson: string;
+}): string[] {
+  const problems: string[] = [];
+
+  const mkLines = files.makefile.split(/\r?\n/).filter((l) => !/^\s*#/.test(l));
+  const mkBody = mkLines.join('\n');
+  if (mkBody.includes('0.0.0.0')) {
+    problems.push('Makefile: dev server must bind 127.0.0.1, not 0.0.0.0');
+  }
+  const listens = [...mkBody.matchAll(/\bSANI_LISTEN=(\S+)/g)].map((m) => m[1]);
+  if (!listens.length) {
+    problems.push('Makefile: missing SANI_LISTEN=127.0.0.1:<port> binding');
+  }
+  for (const addr of listens) {
+    if (!/^127\.0\.0\.1:\d+$/.test(addr)) {
+      problems.push(`Makefile: SANI_LISTEN=${addr} must bind 127.0.0.1`);
+    }
+  }
+  for (const m of mkBody.matchAll(/--host(?:=(\S+)|\s+(?!-)(\S+))?/g)) {
+    const val = m[1] ?? m[2] ?? '';
+    if (val !== '127.0.0.1') {
+      problems.push(`Makefile: --host must specify 127.0.0.1 (got ${val || 'empty'})`);
+    }
+  }
+
+  const viteEntries = Object.entries(files.viteConfigs);
+  if (!viteEntries.length) {
+    problems.push('web/vite.config.*: missing Vite config');
+  }
+  for (const [file, raw] of viteEntries) {
+    const content = raw.replace(/\/\*[^]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    if (content.includes('0.0.0.0')) {
+      problems.push(`${file}: dev server must bind 127.0.0.1, not 0.0.0.0`);
+    }
+    const hosts = [...content.matchAll(/\bhost\s*:\s*([^,}\n]+)/g)].map((m) => m[1].trim());
+    for (const h of hosts) {
+      if (!/^['"]127\.0\.0\.1['"]$/.test(h)) {
+        problems.push(`${file}: host ${h} must be '127.0.0.1'`);
+      }
+    }
+    if (!/\bserver\s*:\s*\{/.test(content) || !hosts.some((h) => /^['"]127\.0\.0\.1['"]$/.test(h))) {
+      problems.push(`${file}: server.host must be explicitly set to '127.0.0.1'`);
+    }
+  }
+
+  let pkg: { scripts?: Record<string, string> };
+  try {
+    pkg = JSON.parse(files.docsPackageJson) as { scripts?: Record<string, string> };
+  } catch {
+    problems.push('docs/package.json: invalid JSON');
+    return problems;
+  }
+  for (const [name, cmd] of Object.entries(pkg.scripts ?? {})) {
+    if (cmd.includes('0.0.0.0')) {
+      problems.push(`docs/package.json scripts.${name}: must bind 127.0.0.1, not 0.0.0.0`);
+    }
+    for (const m of cmd.matchAll(/--host(?:=(\S+)|\s+(?!-)(\S+))?/g)) {
+      const val = m[1] ?? m[2] ?? '';
+      if (val !== '127.0.0.1') {
+        problems.push(`docs/package.json scripts.${name}: --host must specify 127.0.0.1 (got ${val || 'empty'})`);
+      }
+    }
+    if (/\bvitepress\s+(?:dev|preview)\b/.test(cmd) && !/--host(?:=|\s+)127\.0\.0\.1(?:\s|$)/.test(cmd)) {
+      problems.push(`docs/package.json scripts.${name}: must pass --host 127.0.0.1`);
+    }
+  }
+
+  return problems;
+}
+
+const semverHeading = /^v\d+\.\d+\.\d+(?:-[\w.]+)?$/;
+
+/** Both changelogs must exist and share valid, matching headings and Unreleased structure. */
+export function changelogProblems(zh: string | undefined, en: string | undefined): string[] {
+  const problems: string[] = [];
+  if (zh === undefined) problems.push('docs/project/changelog.md is missing');
+  if (en === undefined) problems.push('docs/en/project/changelog.md is missing');
+  if (zh === undefined || en === undefined) return problems;
+
+  const parse = (file: string, md: string): string[] => {
+    const headings = [...md.matchAll(/^## (.+)$/gm)].map((m) => m[1].trim());
+    const seen = new Set<string>();
+    headings.forEach((h, i) => {
+      if (h !== 'Unreleased' && !semverHeading.test(h)) {
+        problems.push(`${file}: invalid changelog heading \`## ${h}\``);
+      }
+      if (seen.has(h)) problems.push(`${file}: duplicate changelog heading \`## ${h}\``);
+      seen.add(h);
+      if (h === 'Unreleased' && i !== 0) {
+        problems.push(`${file}: \`## Unreleased\` must be the first heading`);
+      }
+    });
+    return headings;
+  };
+
+  const zhHeadings = parse('docs/project/changelog.md', zh);
+  const enHeadings = parse('docs/en/project/changelog.md', en);
+  if (JSON.stringify(zhHeadings) !== JSON.stringify(enHeadings)) {
+    problems.push('bilingual changelog release headings differ');
+  }
+  if (!zhHeadings.some((h) => semverHeading.test(h))) {
+    problems.push('no release heading in the changelog');
+  }
+  if (zhHeadings[0] === 'Unreleased' && enHeadings[0] === 'Unreleased') {
+    const body = (md: string) => (section(md, /^## Unreleased\s*$/) ?? '').replace(/^## Unreleased\s*/, '').trim();
+    if (Boolean(body(zh)) !== Boolean(body(en))) {
+      problems.push('bilingual changelog Unreleased sections must both be populated or both be empty');
+    }
+  }
+  return problems;
+}
+
 /**
  * The deploy page names every archive and image platform a release publishes,
  * and nothing it doesn't; compose.yaml uses the image the release pushes.
@@ -298,15 +455,20 @@ function checkRelease(): Check {
     }
   }
 
-  const zh = [...doc('', 'project/changelog').matchAll(/^## (v\S+)/gm)].map(m => m[1]);
-  const en = [...doc('en/', 'project/changelog').matchAll(/^## (v\S+)/gm)].map(m => m[1]);
-  if (JSON.stringify(zh) !== JSON.stringify(en)) problems.push('bilingual changelog release headings differ');
-  if (latestVersion() === 'dev') problems.push('no release heading in the changelog');
+  const ghFiles = githubYamlFiles();
+  for (const file of ghFiles) problems.push(...actionPinProblems(file, read(file)));
+
+  const zhChangelog = exists('docs/project/changelog.md') ? read('docs/project/changelog.md') : undefined;
+  const enChangelog = exists('docs/en/project/changelog.md') ? read('docs/en/project/changelog.md') : undefined;
+  problems.push(...changelogProblems(zhChangelog, enChangelog));
+  if (latestVersion() === 'dev' && !problems.includes('no release heading in the changelog')) {
+    problems.push('no release heading in the changelog');
+  }
   for (const { dir } of locales) {
     if (!doc(dir, 'project/progress').includes('{{ status.latestVersion }}')) problems.push(`${dir}project/progress.md must use the shared release version`);
   }
   if (read('docs/.vitepress/config.ts').includes('/edit/main/')) problems.push('docs edit links still target the retired main branch');
-  return { id: 'release', count: archives.length + platforms.length + 1, problems };
+  return { id: 'release', count: archives.length + platforms.length + ghFiles.length + 1, problems };
 }
 
 /** Guard the specific promises that previously drifted; this is not a
@@ -348,7 +510,16 @@ function checkBehavior(): Check {
   if (!interval || !downloads) throw new Error('cannot extract counting limits from source');
   const problems = locales.flatMap(({ dir }) => behaviorProblems(doc(dir, 'guide/statistics'), doc(dir, 'guide/operations'), interval, downloads).map(p => dir + p));
   for (const {dir} of locales) problems.push(...apiLimitProblems(doc(dir, 'reference/api')).map(p => dir + p));
-  return { id: 'behavior', count: 22, problems };
+  const viteConfigs: Record<string, string> = {};
+  for (const name of readdirSync(join(repoRoot, 'web'))) {
+    if (/^vite\.config\./.test(name)) viteConfigs[`web/${name}`] = read(`web/${name}`);
+  }
+  problems.push(...devServerBindingProblems({
+    makefile: read('Makefile'),
+    viteConfigs,
+    docsPackageJson: read('docs/package.json'),
+  }));
+  return { id: 'behavior', count: 25, problems };
 }
 
 function checkAssets(): Check {

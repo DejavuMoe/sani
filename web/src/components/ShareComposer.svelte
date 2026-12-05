@@ -10,6 +10,19 @@
   import { links } from '../lib/links.svelte';
   import { validMaxClicks } from '../lib/max-clicks';
   import { session } from '../lib/session.svelte';
+  import {
+    clearShareError,
+    failShare,
+    isShareBusy,
+    isUploadResumable,
+    resetShareState,
+    shareError,
+    startFileUpload,
+    startTextSubmit,
+    updateUploadProgress,
+    type ShareField,
+    type ShareState,
+  } from '../lib/share-state';
   import { byteLength, formatSize } from '../lib/size';
   import { toasts } from '../lib/toast.svelte';
   import { hostOf } from '../lib/url';
@@ -21,8 +34,6 @@
   import TagPicker from './TagPicker.svelte';
 
   let { mode }: { mode: 'text' | 'file' } = $props();
-
-  type Field = 'main' | 'slug' | 'more' | 'other';
 
   let text = $state('');
   let format = $state<TextFormat>('plain');
@@ -36,21 +47,19 @@
   let maxClicks = $state('');
   let password = $state('');
   let more = $state(false);
-  let busy = $state(false);
-  /** Share of the file sent so far, while uploading. */
-  let progress = $state<number | null>(null);
+  let phase = $state<ShareState>(resetShareState());
   let dragging = $state(false);
-  let error = $state<{ field: Field; text: string } | null>(null);
   let note = $state('');
   let area = $state<HTMLTextAreaElement>();
   let picker = $state<HTMLInputElement>();
   let chooser = $state<HTMLButtonElement>();
-  let upload: AbortController | null = null;
   let resume: UploadResume = { offset: 0 };
   let lastFileDraft = '';
   let savedFileOptions: FileFields | null = null;
-  let uploadFailed = $state(false);
-  onDestroy(() => { upload?.abort(); void cancelFileUpload(resume); });
+  onDestroy(() => {
+    if (phase.kind === 'uploading') phase.controller.abort();
+    void cancelFileUpload(resume);
+  });
 
   const id = $derived(`share-${mode}`);
   const prefix = $derived(hostOf(session.origin) + '/p');
@@ -58,13 +67,16 @@
   const maxFile = $derived(session.config?.maxFileSize ?? 99_000_000);
   const filesOn = $derived(!!session.config?.filesUrl);
   const bytes = $derived(mode === 'text' ? byteLength(text) : 0);
-  const pct = $derived(progress === null ? 0 : Math.round(progress * 100));
+  const busy = $derived(isShareBusy(phase));
+  const error = $derived(shareError(phase));
+  const resumable = $derived(isUploadResumable(phase));
+  const pct = $derived(phase.kind === 'uploading' ? Math.round(phase.progress * 100) : 0);
 
   /** Called by the page for text pasted outside any field. */
   export async function fillText(s: string) {
     if (busy) return;
     text = s;
-    error = null;
+    phase = resetShareState();
     note = t('share.pasted', { keys: `${mod} ↵` });
     await tick();
     autosize();
@@ -76,10 +88,12 @@
   /** Called by the page for files dropped or pasted anywhere. */
   export function fillFile(f: File) {
     if (busy) return;
-    void cancelFileUpload(resume); resume = { offset: 0 }; uploadFailed = false;
-    lastFileDraft = ''; savedFileOptions = null;
+    void cancelFileUpload(resume);
+    resume = { offset: 0 };
+    lastFileDraft = '';
+    savedFileOptions = null;
     file = f;
-    error = null;
+    phase = resetShareState();
     note = t('share.dropped');
   }
 
@@ -96,7 +110,9 @@
 
   function reset() {
     text = '';
-    uploadFailed = false; lastFileDraft = ''; savedFileOptions = null;
+    phase = resetShareState();
+    lastFileDraft = '';
+    savedFileOptions = null;
     file = null;
     slug = '';
     title = '';
@@ -108,7 +124,7 @@
     tick().then(autosize);
   }
 
-  const fieldFor: Record<string, Field> = {
+  const fieldFor: Record<string, ShareField> = {
     text_required: 'main',
     text_too_large: 'main',
     file_required: 'main',
@@ -123,10 +139,11 @@
     password_invalid: 'other',
   };
 
-  function fail(code: string) {
+  function fail(code: string, canResume = false) {
     const field = fieldFor[code] ?? 'other';
     if (field === 'more') more = true;
-    error = { field, text: errorText(code) };
+    note = '';
+    phase = failShare(field, errorText(code), canResume);
   }
 
   /** A problem the server would report, found before sending anything. */
@@ -154,8 +171,6 @@
       return;
     }
 
-    busy = true;
-    error = null;
     // As in the link composer, the clipboard write starts during the gesture.
     let deliver!: (s: string) => void;
     let reject!: (e: unknown) => void;
@@ -174,14 +189,21 @@
     try {
       let link: Link;
       if (mode === 'text') {
+        phase = startTextSubmit(phase);
         link = await links.createText({ ...options, text, format });
       } else {
-        upload = new AbortController();
-        progress = resume.offset / file!.size;
+        const controller = new AbortController();
+        phase = startFileUpload(phase, resume.offset / file!.size, controller);
         const draft = JSON.stringify({ tags, slug, title, expiry, maxClicks, password });
         // Only a continuing chunk session is bound to the earlier deadline.
         if (!resume.id || draft !== lastFileDraft) { savedFileOptions = options; lastFileDraft = draft; }
-        link = await links.createFile(file!, savedFileOptions ?? options, (sent, total) => (progress = sent / total), upload.signal, resume);
+        link = await links.createFile(
+          file!,
+          savedFileOptions ?? options,
+          (sent, total) => (phase = updateUploadProgress(phase, sent / total)),
+          controller.signal,
+          resume,
+        );
       }
       deliver(shareText(link));
       const ok = await copied;
@@ -189,12 +211,12 @@
       reset();
     } catch (err) {
       reject(err);
-      if (err instanceof DOMException && err.name === 'AbortError') toasts.show(t('share.canceled'));
-      else { uploadFailed = mode === 'file'; fail(err instanceof ApiError ? err.code : 'unknown'); }
-    } finally {
-      busy = false;
-      progress = null;
-      upload = null;
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        phase = resetShareState();
+        toasts.show(t('share.canceled'));
+      } else {
+        fail(err instanceof ApiError ? err.code : 'unknown', mode === 'file');
+      }
     }
   }
 
@@ -234,7 +256,7 @@
       aria-describedby={error ? `${id}-error` : note ? `${id}-note` : undefined}
       oninput={() => {
         autosize();
-        if (error?.field === 'main') error = null;
+        phase = clearShareError(phase, 'main');
         note = '';
       }}
       onkeydown={onTextKey}
@@ -271,7 +293,7 @@
             <span class="fname">{file.name}</span>
             <span class="fmeta"><span>{formatSize(file.size)}</span>{#if file.type}<span>{file.type}</span>{/if}</span>
           </span>
-          {#if !(busy && progress !== null)}
+          {#if phase.kind !== 'uploading'}
             <button
               type="button"
               class="x"
@@ -279,7 +301,9 @@
               use:tooltip={t('share.fileRemove')}
               disabled={busy}
               onclick={() => {
-                void cancelFileUpload(resume); resume = { offset: 0 }; uploadFailed = false;
+                void cancelFileUpload(resume);
+                resume = { offset: 0 };
+                phase = resetShareState();
                 file = null;
                 note = '';
                 tick().then(() => chooser?.focus());
@@ -289,7 +313,7 @@
             </button>
           {/if}
         </div>
-        {#if progress !== null}
+        {#if phase.kind === 'uploading'}
           <div
             class="progress"
             role="progressbar"
@@ -356,8 +380,8 @@
       {t('composer.more')}
       <Icon name="chevronDown" size={14} class={['chev', more && 'up']} />
     </button>
-    <Button class="go creation-action" variant="primary" type="submit" disabled={busy || tagBusy || (mode === 'file' && !filesOn)} loading={busy && progress === null} aria-busy={busy || undefined}>
-      {busy && progress !== null ? t('share.uploading', { pct }) : t(uploadFailed ? 'share.retry' : 'share.submit')}
+    <Button class="go creation-action" variant="primary" type="submit" disabled={busy || tagBusy || (mode === 'file' && !filesOn)} loading={phase.kind === 'submittingText'} aria-busy={busy || undefined}>
+      {phase.kind === 'uploading' ? t('share.uploading', { pct }) : t(resumable ? 'share.retry' : 'share.submit')}
       {#if mode === 'text'}<kbd class="go-kbd" aria-hidden="true">{mod}<Icon name="enter" size={12} /></kbd>{/if}
     </Button>
   </div>
@@ -372,7 +396,7 @@
     </div>
   {/if}
   </fieldset>
-  {#if busy && progress !== null}<button type="button" class="cancel-upload" onclick={() => upload?.abort()}>{t('share.cancel')}</button>{/if}
+  {#if phase.kind === 'uploading'}<button type="button" class="cancel-upload" onclick={() => phase.kind === 'uploading' && phase.controller.abort()}>{t('share.cancel')}</button>{/if}
 </form>
 
 {#if error}

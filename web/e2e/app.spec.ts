@@ -33,7 +33,7 @@ test.afterAll(async () => {
 });
 
 async function clipboard() {
-  return page.evaluate(() => navigator.clipboard.readText());
+  return (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n');
 }
 
 async function follow(slug: string) {
@@ -217,7 +217,7 @@ test('a text is shared at /p/ and served raw from the files origin', async () =>
   await expect(copy).toHaveAccessibleName('Copy');
   await copy.click();
   await expect(copy).toHaveText('Copied');
-  expect(await visitor.evaluate(() => navigator.clipboard.readText())).toBe(text);
+  expect((await visitor.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n')).toBe(text);
   const raw = await visitor.request.get(`${filesOrigin}/${slug}`);
   expect(await raw.text()).toBe(text);
   expect(raw.headers()['content-security-policy']).toContain('sandbox');

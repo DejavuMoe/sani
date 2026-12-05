@@ -36,7 +36,6 @@
 
   /* Colour changes are instant; layers that enter or leave take 250ms. */
   --ease: cubic-bezier(0, 0, 0.2, 1);
-  --ease-io: cubic-bezier(0, 0, 0.2, 1);
   --fast: 0ms;
   --normal: 250ms;
 
@@ -63,16 +62,13 @@
   --solid-key: #3a5bc7;     /* indigo 11, a key cap on the solid fill */
   --on-solid: #ffffff;
   --ink: #1c2024;
-  --ink-hover: #1c2024;
   --on-ink: #ffffff;
   --danger: #ce2c31;        /* red 11 */
-  --danger-line: #eb8e90;   /* red 8 */
   --danger-soft: #feebec;   /* red 3 */
   --success: #2a7e3b;       /* grass 11: green 11 is 4.48:1 on slate 2 */
   --warning: #ab6400;       /* amber 11 */
   --toast: #1c2024;         /* slate 12 */
   --on-toast: #fcfcfd;      /* slate 1 */
-  --on-toast-2: #b9bbc6;    /* slate 8 */
   --tone-success: #3dd68c;  /* green 11 (dark) on the dark toast */
   --tone-error: #ff9592;    /* red 11 (dark) */
   --shadow-pop: 0 8px 24px -8px rgb(28 32 36 / 0.18);
@@ -140,16 +136,13 @@
   --solid-key: #3a5bc7;
   --on-solid: #ffffff;
   --ink: #edeef0;
-  --ink-hover: #edeef0;
   --on-ink: #111113;
   --danger: #ff9592;        /* red 11 */
-  --danger-line: #b54548;   /* red 8 */
   --danger-soft: #3b1219;   /* red 3 */
   --success: #71d083;       /* grass 11 */
   --warning: #ffca16;       /* amber 11 */
   --toast: #212225;         /* slate 3 */
   --on-toast: #edeef0;
-  --on-toast-2: #b0b4ba;
   --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.6);
   --scrim: rgb(0 0 0 / 0.6);
   --selection: #253974;     /* indigo 5 */

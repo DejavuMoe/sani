@@ -6,18 +6,20 @@ export const TAG_NAME_LIMIT = 24;
 
 export const tagKey = (name: string) => lookupKey(name.trim());
 
+const RGB_RE = /^rgb\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)$/;
+const HSL_RE = /^hsl\(\s*(\d+(?:\.\d+)?)(?:deg)?\s*,\s*(\d+(?:\.\d+)?)%\s*,\s*(\d+(?:\.\d+)?)%\s*\)$/;
+
 export function normalizeTagColor(input: string): TagColor | null {
   const value = input.trim().toLowerCase();
   if (/^#[0-9a-f]{6}$/.test(value)) return value as TagColor;
   if (/^#[0-9a-f]{3}$/.test(value)) return ('#' + [...value.slice(1)].map(c => c + c).join('')) as TagColor;
-  const number = '(\\d+(?:\\.\\d+)?)';
-  const rgb = value.match(new RegExp('^rgb\\(\\s*' + number + '\\s*,\\s*' + number + '\\s*,\\s*' + number + '\\s*\\)$'));
+  const rgb = value.match(RGB_RE);
   let channels: number[];
   if (rgb) {
     channels = rgb.slice(1).map(Number);
     if (channels.some(n => n > 255)) return null;
   } else {
-    const hsl = value.match(new RegExp('^hsl\\(\\s*' + number + '(?:deg)?\\s*,\\s*' + number + '%\\s*,\\s*' + number + '%\\s*\\)$'));
+    const hsl = value.match(HSL_RE);
     if (!hsl) return null;
     const [h, s, l] = hsl.slice(1).map(Number);
     if (h > 360 || s > 100 || l > 100) return null;

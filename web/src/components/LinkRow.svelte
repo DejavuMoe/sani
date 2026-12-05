@@ -1,3 +1,7 @@
+<script lang="ts" module>
+  const EMPTY_SPARK: number[] = new Array(14).fill(0);
+</script>
+
 <script lang="ts">
   import { tooltip } from '../lib/tooltip';
   import type { Link } from '../lib/api';
@@ -24,7 +28,7 @@
     // Restore only the display prefix; URL.hostname would also rewrite Unicode hosts.
     return authority.slice(authority.lastIndexOf('@') + 1).toLowerCase().startsWith('www.') ? `www.${link.host}` : link.host;
   });
-  const spark = $derived(link.spark ?? new Array(14).fill(0));
+  const spark = $derived(link.spark ?? EMPTY_SPARK);
   const sparkTotal = $derived(spark.reduce((a, b) => a + b, 0));
   const shared = $derived(link.kind !== 'url' && link.content ? link.content : null);
   const sharedTitle = $derived(link.title || shared?.preview || shared?.name || link.slug);

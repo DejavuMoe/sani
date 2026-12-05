@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DejavuMoe/sani/internal/auth"
 	"github.com/DejavuMoe/sani/internal/links"
 	"github.com/DejavuMoe/sani/internal/store"
 )
@@ -25,8 +24,17 @@ const uploadChunkSize int64 = 25_000_000
 const uploadTTL = time.Hour
 const maxUploadSpace int64 = 8 << 30
 
+type uploadState uint8
+
+const (
+	uploadOpen uploadState = iota
+	uploadComplete
+	uploadCanceled
+)
+
 type uploadSession struct {
 	mu                   sync.Mutex
+	state                uploadState
 	id, owner, name      string
 	size, offset         int64
 	expires              time.Time
@@ -36,12 +44,31 @@ type uploadSession struct {
 	lastSum              [sha256.Size]byte
 }
 
+func (u *uploadSession) isActive() bool { return u.state == uploadOpen }
+
+func (u *uploadSession) isExpired(now time.Time) bool { return !now.Before(u.expires) }
+
+func (u *uploadSession) canAcceptChunk(offset, n int64) bool {
+	return u.state == uploadOpen && offset >= 0 && n > 0 && n <= uploadChunkSize && offset <= u.size && n <= u.size-offset
+}
+
+func (u *uploadSession) canComplete() bool {
+	return u.state == uploadOpen && u.offset == u.size
+}
+
+func (u *uploadSession) markComplete(linkID int64) {
+	u.state = uploadComplete
+	u.linkID = linkID
+	u.size = 0
+}
+
+func (u *uploadSession) markCanceled() {
+	u.state = uploadCanceled
+	u.size = 0
+}
+
 func uploadOwner(r *http.Request) string {
-	p := r.Context().Value(authKey{}).(*principal)
-	if p.token != nil {
-		return "t:" + hex.EncodeToString(auth.HashSecret(apiToken(r)))
-	}
-	return "s:" + hex.EncodeToString(p.session)
+	return principalOf(r).OwnerKey()
 }
 
 func (s *Server) uploadPath(id string) string { return filepath.Join(s.opt.FilesDir, ".chunk-"+id) }
@@ -76,7 +103,7 @@ func (s *Server) expireUploads(now time.Time) {
 		if !up.mu.TryLock() {
 			continue
 		}
-		if !now.Before(up.expires) {
+		if up.isExpired(now) {
 			if err := os.Remove(s.uploadPath(id)); err == nil || errors.Is(err, os.ErrNotExist) {
 				delete(s.uploads, id)
 			}
@@ -125,7 +152,7 @@ func (s *Server) beginUpload(w http.ResponseWriter, r *http.Request) {
 			if !up.mu.TryLock() {
 				continue
 			}
-			if up.linkID != 0 && (oldest == nil || up.expires.Before(oldest.expires)) {
+			if up.state == uploadComplete && (oldest == nil || up.expires.Before(oldest.expires)) {
 				if oldest != nil {
 					oldest.mu.Unlock()
 				}
@@ -141,9 +168,9 @@ func (s *Server) beginUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	owner, active, owned, reserved := uploadOwner(r), 0, 0, int64(0)
 	for _, up := range s.uploads {
-		// Size and owner are immutable; active reservations end only while
-		// holding this registry lock.
-		if up.size == 0 {
+		// State transitions out of uploadOpen happen only while holding this
+		// registry lock, so isActive is the single source of truth for quota.
+		if !up.isActive() {
 			continue
 		}
 		active++
@@ -190,7 +217,7 @@ func (s *Server) lockUpload(w http.ResponseWriter, r *http.Request) *uploadSessi
 		writeError(w, http.StatusConflict, "upload_busy", "upload is busy")
 		return nil
 	}
-	if !time.Now().Before(up.expires) {
+	if up.state == uploadCanceled || up.isExpired(time.Now()) {
 		up.mu.Unlock()
 		writeError(w, http.StatusNotFound, "upload_not_found", "upload session expired")
 		return nil
@@ -206,7 +233,7 @@ func (s *Server) uploadChunk(w http.ResponseWriter, r *http.Request) {
 	defer up.mu.Unlock()
 	offset, err := strconv.ParseInt(r.Header.Get("Upload-Offset"), 10, 64)
 	n := r.ContentLength
-	if err != nil || offset < 0 || n <= 0 || n > uploadChunkSize || up.linkID != 0 || offset > up.size || n > up.size-offset {
+	if err != nil || !up.canAcceptChunk(offset, n) {
 		writeError(w, http.StatusBadRequest, "upload_invalid", "provide a valid Upload-Offset and chunk Content-Length")
 		return
 	}
@@ -271,11 +298,17 @@ func (s *Server) cancelUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer up.mu.Unlock()
+	if up.state == uploadComplete {
+		// Keep completed receipts intact for idempotent /complete replays.
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if err := os.Remove(s.uploadPath(up.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		s.internalError(w, r, err)
 		return
 	}
 	s.uploadsMu.Lock()
+	up.markCanceled()
 	delete(s.uploads, up.id)
 	s.uploadsMu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
@@ -287,7 +320,7 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer up.mu.Unlock()
-	if up.linkID != 0 {
+	if up.state == uploadComplete {
 		l, err := s.store.GetLink(r.Context(), up.linkID)
 		if err != nil {
 			s.internalError(w, r, err)
@@ -296,7 +329,7 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.toDTO(s.baseURL(r), l, time.Now().UnixMilli()))
 		return
 	}
-	if up.offset != up.size {
+	if !up.canComplete() {
 		writeError(w, http.StatusConflict, "upload_incomplete", "upload all chunks before completing")
 		return
 	}
@@ -350,8 +383,7 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.uploadsMu.Lock()
-	up.linkID = l.ID
-	up.size = 0
+	up.markComplete(l.ID)
 	s.uploadsMu.Unlock()
 	writeJSON(w, http.StatusCreated, s.toDTO(s.baseURL(r), l, now))
 }

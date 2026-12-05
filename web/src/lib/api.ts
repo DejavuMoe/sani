@@ -1,5 +1,5 @@
-export type LinkStatus = 'active' | 'disabled' | 'expired' | 'exhausted';
-export type MetaState = 'pending' | 'ok' | 'failed' | 'manual';
+type LinkStatus = 'active' | 'disabled' | 'expired' | 'exhausted';
+type MetaState = 'pending' | 'ok' | 'failed' | 'manual';
 export type Sort = 'created' | 'clicks' | 'visited';
 export type BulkAction = 'enable' | 'disable' | 'delete' | 'restore';
 /** What a link does: redirect, or share a text or a file at /p/{slug}. */
@@ -10,7 +10,7 @@ export type TagFilter = number | 'untagged' | null;
 export interface Tag { id: number; name: string; color: TagColor; count: number }
 export interface TagCatalog { items: Tag[]; total: number; untagged: number }
 
-export interface LinkContent {
+interface LinkContent {
   size: number;
   /** The bytes on the files origin; null when it isn't configured. */
   rawUrl: string | null;
@@ -96,7 +96,7 @@ export interface Overview {
   days: DayCount[];
 }
 
-export interface MetadataProxy {
+interface MetadataProxy {
   scheme: 'http' | 'https' | 'socks5';
   host: string;
   port: number;
@@ -190,8 +190,15 @@ function failure(status: number, body: unknown, statusText = ''): ApiError {
   return new ApiError(status, code, e.message ?? statusText, data?.retryAfter);
 }
 
-export const UPLOAD_CHUNK_SIZE = 25_000_000;
+const UPLOAD_CHUNK_SIZE = 25_000_000;
 export interface UploadResume { id?: string; offset: number; file?: File; fields?: string }
+
+function resetResume(resume: UploadResume) {
+  resume.id = undefined;
+  resume.offset = 0;
+  resume.file = undefined;
+  resume.fields = undefined;
+}
 
 function sendUpload<T>(method: string, path: string, body: XMLHttpRequestBodyInit, headers: Record<string, string>, onProgress?: (sent: number, total: number) => void, signal?: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -217,7 +224,7 @@ function sendUpload<T>(method: string, path: string, body: XMLHttpRequestBodyIni
 
 export async function cancelFileUpload(resume: UploadResume) {
   const id = resume.id;
-  resume.id = undefined; resume.offset = 0;
+  resetResume(resume);
   if (!id) return;
   for (let attempt = 0; attempt < 3; attempt++) {
     try { await request<void>('DELETE', `/uploads/${id}`); return; }
@@ -253,11 +260,11 @@ async function uploadFile(file: File, fields: FileFields, onProgress?: (sent: nu
     }
     signal?.throwIfAborted();
     const link = await request<Link>('POST', `/uploads/${resume.id}/complete`, undefined, { signal });
-    void cancelFileUpload(resume);
+    resetResume(resume);
     return link;
   } catch (err) {
     if (signal?.aborted) await cancelFileUpload(resume);
-    else if (err instanceof ApiError && err.code === 'upload_not_found') { resume.id = undefined; resume.offset = 0; }
+    else if (err instanceof ApiError && err.code === 'upload_not_found') resetResume(resume);
     throw err;
   }
 }

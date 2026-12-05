@@ -31,6 +31,10 @@ type Store struct {
 
 func openDatabase(path string, writer bool) (*sql.DB, error) {
 	q := url.Values{}
+	cacheSize := "cache_size(-4000)"
+	if writer {
+		cacheSize = "cache_size(-16000)"
+	}
 	for _, p := range []string{
 		// SQLite's busy handler can outlive a canceled Go context. Keep
 		// each external-lock wait below the five-second flush budget.
@@ -39,7 +43,7 @@ func openDatabase(path string, writer bool) (*sql.DB, error) {
 		"synchronous(NORMAL)",
 		"foreign_keys(1)",
 		"temp_store(MEMORY)",
-		"cache_size(-16000)",
+		cacheSize,
 	} {
 		q.Add("_pragma", p)
 	}

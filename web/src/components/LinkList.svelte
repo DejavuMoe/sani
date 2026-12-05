@@ -232,7 +232,7 @@
       </p>
     </div>
   {:else if empty && links.tag !== null}
-    <div class="blank"><p>{t(links.query || links.kind ? 'list.emptyCombined' : 'list.emptyTag', {name:links.tag === 'untagged' ? t('tags.untagged') : links.tags.find(tag=>tag.id===links.tag)?.name ?? ''})}</p><button class="text-btn" onclick={() => links.setTag(null)}>{t('list.clearTag')}</button>{#if links.kind}<button class="text-btn" onclick={()=>links.setKind(null)}>{t('list.clearKind')}</button>{/if}{#if links.query}<button class="text-btn" onclick={()=>links.search('')}>{t('list.clearSearch')}</button>{/if}</div>
+    <div class="blank"><p>{t(links.query || links.kind ? 'list.emptyCombined' : 'list.emptyTag', {name:links.tag === 'untagged' ? t('tags.untagged') : links.tagById.get(links.tag)?.name ?? ''})}</p><button class="text-btn" onclick={() => links.setTag(null)}>{t('list.clearTag')}</button>{#if links.kind}<button class="text-btn" onclick={()=>links.setKind(null)}>{t('list.clearKind')}</button>{/if}{#if links.query}<button class="text-btn" onclick={()=>links.search('')}>{t('list.clearSearch')}</button>{/if}</div>
   {:else if empty && links.query}
     <div class="blank">
       <p>{t('list.noResults', { q: links.query })}</p>

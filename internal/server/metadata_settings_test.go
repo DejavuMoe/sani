@@ -153,12 +153,12 @@ func TestMetadataProxyValidationLocksAndTestBoundary(t *testing.T) {
 	if r := e.req("POST", "/api/admin/v1/config/metadata/test", `{}`); r.code() != "config_invalid" {
 		t.Fatal(r.code())
 	}
-	e.srv.metaTestNext = time.Now().Add(time.Minute)
+	e.srv.metaTest.next = time.Now().Add(time.Minute)
 	input := map[string]any{"metaProxy": metadataProxyInput{Scheme: "http", Host: "127.0.0.1", Port: 1}}
 	if r := e.req("POST", "/api/admin/v1/config/metadata/test", input); r.status != 429 || r.header.Get("Retry-After") == "" {
 		t.Fatal(r.status)
 	}
-	e.srv.metaTestNext = time.Time{}
+	e.srv.metaTest.next = time.Time{}
 	if r := e.req("POST", "/api/admin/v1/config/metadata/test", input); r.code() != "proxy_test_failed" || r.header.Get("Cache-Control") != "no-store" {
 		t.Fatal(r.status, string(r.body))
 	}
