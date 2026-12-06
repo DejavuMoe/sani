@@ -2,9 +2,17 @@
 
 <p class="lead">Every release’s changes are recorded here. Versions follow <a href="./versioning">semantic versioning</a>; from v1.0.0, documented public contracts stay compatible within each major version. Breaking changes include upgrade instructions here.</p>
 
-## Unreleased
+## v2.0.2
+
+2026-12-06 · Consolidate backend and frontend state machines, optimize redirect and storage hot paths, add executable invariant checks, and prune unused repository assets.
+
+Upgrading from v2.0.0–v2.0.1 requires no database migration. The database remains on schema 7. Take a [complete stopped-service backup](../guide/operations#backup-files) before upgrading.
 
 - The version under Settings → About links to GitHub: release builds open their release page, development builds the repository.
+- Consolidate explicit state machines across backend redirect, unlock, click-flush, auth, upload and metadata-refresh flows and admin session, auth-form, list, share, dialog and tag-manager flows, with dedicated state-machine unit tests and an `untrack` fix preventing `TagManager` from stealing focus on `Resource` phase transitions.
+- Reduce allocations and lock contention across redirect, cache, click aggregation and SQLite queries; split font CSS loading and remove dead code across Go and Svelte.
+- Add executable Go and frontend invariant tests (including `links`-table JSON export/import column coverage) and repository-level checks for SHA-pinned Actions, `127.0.0.1` dev bindings and bilingual changelog consistency.
+- Remove unused design prototypes and agent skill files, minimize repository instructions, align the CodeQL matrix to Go, JavaScript/TypeScript and GitHub Actions, and update the `distroless/static-debian13` base image, `golang.org/x/net` and GitHub Actions dependencies.
 
 ## v2.0.1
 
