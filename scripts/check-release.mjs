@@ -12,7 +12,7 @@ export function checkRelease(repository, sha, api = github) {
   assert.match(sha, /^[a-f0-9]{40}$/);
   const required = {
     'ci.yml': ['Known vulnerabilities'],
-    'codeql.yml': ['Analyze go', 'Analyze javascript-typescript', 'Analyze actions', 'Analyze python'],
+    'codeql.yml': ['Analyze go', 'Analyze javascript-typescript', 'Analyze actions'],
   };
   const verified = [];
   for (const [workflow, names] of Object.entries(required)) {

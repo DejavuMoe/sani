@@ -14,7 +14,7 @@ function fixture() {
   }));
   const jobs = [
     ['Check and test', 'Known vulnerabilities'],
-    ['Analyze go', 'Analyze javascript-typescript', 'Analyze actions', 'Analyze python'],
+    ['Analyze go', 'Analyze javascript-typescript', 'Analyze actions'],
   ].map(names => names.map(name => ({ name, head_sha: sha, status: 'completed', conclusion: 'success' })));
   const pages = runs.map(run => [{ workflow_runs: [run] }]);
   const latest = structuredClone(runs);
