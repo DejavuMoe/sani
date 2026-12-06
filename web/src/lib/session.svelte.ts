@@ -3,47 +3,82 @@ import { errorText } from './i18n.svelte';
 import { links } from './links.svelte';
 import { toasts } from './toast.svelte';
 
-export type SessionState = 'loading' | 'setup' | 'login' | 'ready' | 'offline';
+type SessionState = 'loading' | 'setup' | 'login' | 'ready' | 'offline';
 
-class Session {
-  state = $state<SessionState>('loading');
-  config = $state<Config | null>(null);
+export type SessionModel =
+  | { kind: 'loading' }
+  | { kind: 'setup' }
+  | { kind: 'login' }
+  | { kind: 'ready'; config: Config }
+  | { kind: 'reauth'; config: Config }
+  | { kind: 'offline' };
+
+export class Session {
+  model = $state<SessionModel>({ kind: 'loading' });
+
+  constructor(registerUnauthorized = true) {
+    if (registerUnauthorized) {
+      setUnauthorizedHandler(() => this.expire());
+    }
+  }
+
+  get state(): SessionState {
+    return this.model.kind === 'reauth' ? 'login' : this.model.kind;
+  }
+
   /** Set when the session ended on its own, so sign-in can say why. */
-  expired = $state(false);
+  get expired(): boolean {
+    return this.model.kind === 'reauth';
+  }
 
-  constructor() {
-    setUnauthorizedHandler(() => {
-      if (this.state === 'ready') {
-        this.expired = true;
-        this.state = 'login';
-      }
-    });
+  /** Whether private UI stays mounted (active or hidden behind re-auth). */
+  get mounted(): boolean {
+    return this.model.kind === 'ready' || this.model.kind === 'reauth';
+  }
+
+  get config(): Config | null {
+    return this.model.kind === 'ready' || this.model.kind === 'reauth' ? this.model.config : null;
+  }
+
+  set config(config: Config | null) {
+    if (config && (this.model.kind === 'ready' || this.model.kind === 'reauth')) {
+      this.model = { kind: this.model.kind, config };
+    }
+  }
+
+  expire(): void {
+    if (this.model.kind === 'ready') {
+      this.model = { kind: 'reauth', config: this.model.config };
+    }
+  }
+
+  requireLogin(): void {
+    if (this.model.kind === 'setup') {
+      this.model = { kind: 'login' };
+    }
   }
 
   async boot() {
     try {
       const s = await api.session();
-      if (s.needsSetup) this.state = 'setup';
-      else if (!s.authenticated) this.state = 'login';
+      if (s.needsSetup) this.model = { kind: 'setup' };
+      else if (!s.authenticated) this.model = { kind: 'login' };
       else await this.enter();
     } catch {
-      this.state = 'offline';
+      this.model = { kind: 'offline' };
     }
   }
 
   async enter() {
-    this.config = await api.config();
-    this.expired = false;
-    this.state = 'ready';
+    const config = await api.config();
+    this.model = { kind: 'ready', config };
   }
 
   async signOut() {
     try {
       await api.logout();
       links.reset();
-      this.expired = false;
-      this.config = null;
-      this.state = 'login';
+      this.model = { kind: 'login' };
     } catch (error) {
       toasts.error(errorText(error instanceof ApiError ? error.code : 'unknown'));
     }

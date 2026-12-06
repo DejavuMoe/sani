@@ -81,41 +81,72 @@ func (s *Server) rawToken(e *cache.Entry) string {
 	return s.proof("raw", e, time.Now().Add(rawLifetime).UnixMilli())
 }
 
+type unlockProblem uint8
+
+const (
+	unlockNone unlockProblem = iota
+	unlockEmpty
+	unlockWrong
+	unlockRateLimited
+)
+
+type unlockAction uint8
+
+const (
+	unlockRenderForm unlockAction = iota
+	unlockRedirectShare
+	unlockProceed
+)
+
+func decideUnlock(method string, isURL, blocked bool, attempt, stored string) (unlockAction, unlockProblem, int) {
+	if method != http.MethodPost {
+		return unlockRenderForm, unlockNone, http.StatusOK
+	}
+	if blocked {
+		return unlockRenderForm, unlockRateLimited, http.StatusTooManyRequests
+	}
+	if strings.TrimSpace(attempt) == "" {
+		return unlockRenderForm, unlockEmpty, http.StatusBadRequest
+	}
+	if !links.SamePassword(attempt, stored) {
+		return unlockRenderForm, unlockWrong, http.StatusForbidden
+	}
+	if !isURL {
+		return unlockRedirectShare, unlockNone, http.StatusSeeOther
+	}
+	return unlockProceed, unlockNone, http.StatusOK
+}
+
 // guard answers a request for a protected link that has not been unlocked:
-// the form for GET and HEAD, the password check for POST. It reports true
-// when the caller may go on; for a redirect that means the password was
-// right and the visit should be followed.
-func (s *Server) guard(w http.ResponseWriter, r *http.Request, e *cache.Entry, shown string) bool {
-	render := func(problem string, status int) {
-		s.renderUnlock(w, r, shown, formTarget(e), problem, status)
-	}
-	if r.Method != http.MethodPost {
-		render("", http.StatusOK)
-		return false
-	}
+// the form for GET and HEAD, the password check for POST. It returns
+// unlockProceed when the caller may go on (a redirect after a right password).
+func (s *Server) guard(w http.ResponseWriter, r *http.Request, e *cache.Entry, shown string) unlockAction {
 	now := time.Now()
-	key := s.clientIP(r) + "\x00" + strconv.FormatInt(e.ID, 10)
-	if blocked, wait := s.unlocks.Blocked(key, now); blocked {
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		render("rate", http.StatusTooManyRequests)
-		return false
+	var key string
+	var blocked bool
+	var wait time.Duration
+	var attempt string
+	if r.Method == http.MethodPost {
+		key = s.clientIP(r) + "\x00" + strconv.FormatInt(e.ID, 10)
+		blocked, wait = s.unlocks.Blocked(key, now)
+		if !blocked {
+			r.Body = http.MaxBytesReader(w, r.Body, maxUnlockBody)
+			if err := r.ParseForm(); err == nil {
+				attempt = r.PostForm.Get("password")
+			}
+		}
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxUnlockBody)
-	attempt := ""
-	if err := r.ParseForm(); err == nil {
-		attempt = r.PostForm.Get("password")
-	}
-	switch {
-	case strings.TrimSpace(attempt) == "":
-		render("empty", http.StatusBadRequest)
-		return false
-	case !links.SamePassword(attempt, e.Password):
-		s.unlocks.Fail(key, now)
-		render("wrong", http.StatusForbidden)
-		return false
-	}
-	s.unlocks.Reset(key)
-	if e.Kind != 0 {
+	action, problem, status := decideUnlock(r.Method, e.IsURL(), blocked, attempt, e.Password)
+	switch action {
+	case unlockRenderForm:
+		if problem == unlockRateLimited {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		} else if problem == unlockWrong {
+			s.unlocks.Fail(key, now)
+		}
+		s.renderUnlock(w, r, shown, formTarget(e), problem, status)
+	case unlockRedirectShare:
+		s.unlocks.Reset(key)
 		path := strings.TrimSuffix(r.URL.EscapedPath(), "/")
 		http.SetCookie(w, &http.Cookie{
 			Name:     unlockCookie,
@@ -127,10 +158,11 @@ func (s *Server) guard(w http.ResponseWriter, r *http.Request, e *cache.Entry, s
 			SameSite: http.SameSiteLaxMode,
 		})
 		w.Header().Set("Cache-Control", "no-store")
-		http.Redirect(w, r, path, http.StatusSeeOther)
-		return false
+		http.Redirect(w, r, path, status)
+	case unlockProceed:
+		s.unlocks.Reset(key)
 	}
-	return true
+	return action
 }
 
 type unlockText struct {
@@ -149,7 +181,7 @@ const unlockCSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 's
 // so the 303 to the destination must be allowed. Shares redirect to
 // themselves and need nothing.
 func formTarget(e *cache.Entry) string {
-	if e.Kind != 0 {
+	if !e.IsURL() {
 		return ""
 	}
 	u, err := url.Parse(e.Location)
@@ -210,13 +242,21 @@ button:disabled{cursor:default}
 
 var unlockTemplate = template.Must(template.New("unlock").Parse(unlockPage))
 
-func (s *Server) renderUnlock(w http.ResponseWriter, r *http.Request, shown, target, problem string, status int) {
+func (s *Server) renderUnlock(w http.ResponseWriter, r *http.Request, shown, target string, problem unlockProblem, status int) {
 	lang := pageLang(r)
 	l := unlockCopy[lang]
-	msg := map[string]string{"empty": l.Empty, "wrong": l.Wrong, "rate": l.Rate}[problem]
+	var msg string
+	switch problem {
+	case unlockEmpty:
+		msg = l.Empty
+	case unlockWrong:
+		msg = l.Wrong
+	case unlockRateLimited:
+		msg = l.Rate
+	}
 	var buf bytes.Buffer
 	unlockTemplate.Execute(&buf, map[string]any{
-		"Lang": htmlLang[lang], "L": l, "Error": msg, "Blocked": problem == "rate",
+		"Lang": htmlLang[lang], "L": l, "Error": msg, "Blocked": problem == unlockRateLimited,
 		"Where": r.Host + "/" + truncate(shown, 256),
 	})
 	h := w.Header()

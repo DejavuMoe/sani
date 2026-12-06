@@ -1,6 +1,6 @@
 import { formatDateTime, t, type MessageKey } from './i18n.svelte';
 
-export type Preset = 'never' | '1h' | '1d' | '7d' | '30d';
+type Preset = 'never' | '1h' | '1d' | '7d' | '30d';
 
 /** A preset is resolved when the link is saved, not when it was picked. */
 export type Expiry = { preset: Preset } | { at: string /* datetime-local, local time */ };

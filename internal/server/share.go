@@ -484,14 +484,19 @@ func (s *Server) admit(e *cache.Entry, count bool, r *http.Request, now time.Tim
 	}
 	if count {
 		if e.MaxClicks == 0 {
-			// Imported totals may already be at int64's ceiling.
-			for n := e.Clicks.Load(); n < math.MaxInt64; n = e.Clicks.Load() {
-				if e.Clicks.CompareAndSwap(n, n+1) {
-					break
+			// Fast-path atomic Add when far from int64's ceiling; fall back to
+			// CAS near MaxInt64 for imported totals at the ceiling.
+			if e.Clicks.Load() < math.MaxInt64-(1<<30) {
+				e.Clicks.Add(1)
+			} else {
+				for n := e.Clicks.Load(); n < math.MaxInt64; n = e.Clicks.Load() {
+					if e.Clicks.CompareAndSwap(n, n+1) {
+						break
+					}
 				}
 			}
 		}
-		s.clicks.Record(e.ID, referrerHost(r.Header.Get("Referer")), now)
+		s.clicks.Record(e.ID, referrerHost(firstHeader(r.Header, "Referer")), now)
 		// Even an evicted entry owns its shared counter until Record has
 		// retained it in the pending batch.
 		runtime.KeepAlive(e)
@@ -506,7 +511,7 @@ func (s *Server) lookupShared(r *http.Request, slug string) (*cache.Entry, error
 		return nil, nil
 	}
 	e, err := s.cache.Get(r.Context(), links.Key(slug))
-	if err != nil || e == nil || store.Kind(e.Kind) == store.KindURL {
+	if err != nil || e == nil || e.IsURL() {
 		return nil, err
 	}
 	return e, nil
@@ -668,37 +673,45 @@ func downloadCountable(r *http.Request) bool {
 	return strings.HasPrefix(ua, "curl/") || strings.HasPrefix(ua, "wget/") || !isBot(ua)
 }
 
+type downloadWriterState uint8
+
+const (
+	dwPending downloadWriterState = iota
+	dwAllowed
+	dwDenied
+)
+
 type downloadWriter struct {
 	http.ResponseWriter
-	allow         func() bool
-	wrote, denied bool
+	allow func() bool
+	state downloadWriterState
 }
 
 func (w *downloadWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *downloadWriter) WriteHeader(code int) {
-	if w.wrote {
+	if w.state != dwPending {
 		return
 	}
-	w.wrote = true
 	// ServeContent removes Cache-Control on errors such as invalid ranges.
 	w.Header().Set("Cache-Control", "no-store")
 	if (code == http.StatusOK || code == http.StatusPartialContent) && !w.allow() {
-		w.denied = true
+		w.state = dwDenied
 		for _, key := range []string{"Content-Length", "Content-Range", "Content-Disposition", "ETag", "Last-Modified"} {
 			w.Header().Del(key)
 		}
 		plainStatus(w.ResponseWriter, http.StatusGone, "no longer shared")
 		return
 	}
+	w.state = dwAllowed
 	w.ResponseWriter.WriteHeader(code)
 }
 
 func (w *downloadWriter) Write(p []byte) (int, error) {
-	if !w.wrote {
+	if w.state == dwPending {
 		w.WriteHeader(http.StatusOK)
 	}
-	if w.denied {
+	if w.state == dwDenied {
 		return 0, http.ErrBodyNotAllowed
 	}
 	return w.ResponseWriter.Write(p)

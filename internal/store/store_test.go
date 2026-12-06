@@ -488,8 +488,8 @@ func TestContents(t *testing.T) {
 	if res, _ := s.ListLinks(ctx, ListQuery{Search: "report"}); res.Total != 1 {
 		t.Fatalf("search by file name = %d", res.Total)
 	}
-	if all, _ := s.AllLinks(ctx); len(all) != 1 || all[0].Slug != "site" {
-		t.Fatalf("AllLinks = %v", all)
+	if all, _, _ := s.ExportLinks(ctx); len(all) != 1 || all[0].Slug != "site" {
+		t.Fatalf("ExportLinks = %v", all)
 	}
 
 	// A deleted file stays on disk until its link is purged.

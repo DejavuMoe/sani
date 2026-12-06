@@ -1,7 +1,7 @@
 import { lookupKey } from './key';
 
 /** Mirrors the server's leniency: "example.com/a" is a URL, "hello" is not. */
-export function looksLikeURL(raw: string): boolean {
+function looksLikeURL(raw: string): boolean {
   const s = raw.trim();
   if (!s || /\s/.test(s) || s.length > 8192) return false;
   if (/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(s)) return true;
@@ -53,7 +53,7 @@ export function sameSlug(a: string, b: string): boolean {
 
 const slugPattern = /^[\p{L}\p{N}][\p{L}\p{N}\p{M}_.-]*$/u;
 
-export type SlugProblem = 'invalid' | 'tooLong' | null;
+type SlugProblem = 'invalid' | 'tooLong' | null;
 
 export function slugProblem(slug: string): SlugProblem {
   if (!slug) return null;

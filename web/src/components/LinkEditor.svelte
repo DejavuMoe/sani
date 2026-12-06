@@ -8,6 +8,7 @@
   import { links } from '../lib/links.svelte';
   import { generatePassword, validPassword } from '../lib/access';
   import { validMaxClicks } from '../lib/max-clicks';
+  import { Resource } from '../lib/resource.svelte';
   import { session } from '../lib/session.svelte';
   import { toasts } from '../lib/toast.svelte';
   import { hostOf, sameSlug } from '../lib/url';
@@ -47,9 +48,9 @@
   let errors = $state<{ url?: string; text?: string; slug?: string; maxClicks?: string; password?: string; other?: string }>({});
   let urlField = $state<HTMLTextAreaElement>();
   /** A text's body as saved; it can't be edited before it arrives. */
-  let saved = $state<string | null>(null);
+  const textResource = new Resource<string>();
   let retryTextAfterLogin = $state(false);
-  const loaded = $derived(!isText || saved !== null);
+  const loaded = $derived(!isText || textResource.value !== null);
 
   const prefix = $derived(hostOf(session.origin) + (isURL ? '' : '/p'));
   const renamed = $derived(form.slug.trim() !== '' && !sameSlug(form.slug.trim(), start.slug));
@@ -90,6 +91,7 @@
   const checkDirty = () => dirty;
   let guardToken: symbol;
   onDestroy(() => {
+    textResource.invalidate();
     if (!editor.unregister(guardToken)) return;
     if (links.editingId === link.id) links.editingId = null;
   });
@@ -104,26 +106,25 @@
     loadText();
   });
   $effect(() => {
-    if (retryTextAfterLogin && !loaded && session.state === 'ready') {
+    if (retryTextAfterLogin && !loaded && session.model.kind === 'ready') {
       retryTextAfterLogin = false;
-      loadText();
+      void loadText();
     }
   });
 
-  function loadText() {
-    api.linkText(link.id).then(
-      (r) => {
-        start.text = r.text;
-        form.text = r.text;
-        saved = r.text;
-        errors.other = undefined;
-        ready();
-      },
-      (e) => {
-        retryTextAfterLogin = e instanceof ApiError && e.code === 'unauthorized';
-        errors = { other: errorText(e instanceof ApiError ? e.code : 'unknown') };
-      },
-    );
+  async function loadText() {
+    const outcome = await textResource.run((signal) => api.linkText(link.id, signal).then((r) => r.text));
+    if (outcome.status === 'ready') {
+      retryTextAfterLogin = false;
+      start.text = outcome.value;
+      form.text = outcome.value;
+      errors.other = undefined;
+      ready();
+    } else if (outcome.status === 'failed') {
+      const e = outcome.error;
+      retryTextAfterLogin = e instanceof ApiError && e.code === 'unauthorized';
+      errors = { other: errorText(e instanceof ApiError ? e.code : 'unknown') };
+    }
   }
 
   function cancel() {

@@ -8,6 +8,16 @@
   import Switch from './Switch.svelte';
 
   type Mode = 'direct' | 'http' | 'socks' | 'environment';
+  type MetadataFormState =
+    | { kind: 'idle' }
+    | { kind: 'saving' }
+    | { kind: 'saved' }
+    | { kind: 'saveFailed'; error: string }
+    | { kind: 'testing'; controller: AbortController }
+    | { kind: 'testPassed' }
+    | { kind: 'testFailed'; error: string };
+  type SecretMode = 'stored' | 'replacing' | 'entering';
+
   const config = $derived(session.config);
   function initial() {
     const c = session.config, p = c?.metaProxy;
@@ -15,20 +25,24 @@
       tls: p ? p.scheme === 'https' : true, host: p?.host ?? '', port: String(p?.port ?? 443), auth: p?.auth ?? false, username: p?.username ?? '', password: '', passwordStored: p?.passwordSet ?? false };
   }
   let draft = $state(untrack(initial)), saved = $state(untrack(initial));
-  let editPassword = $state(!untrack(() => draft.passwordStored)), showPassword = $state(false);
-  let status = $state<'idle' | 'saving' | 'saved' | 'testing' | 'passed' | 'failed'>('idle');
-  let error = $state(''), hostError = $state(''), portError = $state(''), authError = $state('');
-  let controller: AbortController | undefined;
-  onDestroy(() => controller?.abort());
+  let replacingPassword = $state(false), showPassword = $state(false);
+  let formState = $state<MetadataFormState>({ kind: 'idle' });
+  let hostError = $state(''), portError = $state(''), authError = $state('');
+  onDestroy(() => { if (formState.kind === 'testing') formState.controller.abort(); });
   const modeLocked = $derived(config?.configSources.metaMode === 'env');
   const proxyLocked = $derived(modeLocked || config?.configSources.metaProxy === 'env');
-  const busy = $derived(status === 'saving' || status === 'testing');
+  const busy = $derived(formState.kind === 'saving' || formState.kind === 'testing');
   const proxy = $derived(draft.enabled && (draft.mode === 'http' || draft.mode === 'socks'));
   const dirty = $derived(JSON.stringify(draft) !== JSON.stringify(saved));
   const scheme = $derived(draft.mode === 'socks' ? 'socks5' : draft.tls ? 'https' : 'http');
   const canKeepPassword = $derived(draft.passwordStored && config?.metaProxy?.scheme === scheme && config?.metaProxy?.host.toLowerCase() === draft.host.trim().toLowerCase() && config?.metaProxy?.port === +draft.port && config?.metaProxy?.username === draft.username.trim());
+  const secretMode = $derived<SecretMode>(canKeepPassword ? (replacingPassword ? 'replacing' : 'stored') : 'entering');
+  const formError = $derived(formState.kind === 'saveFailed' || formState.kind === 'testFailed' ? formState.error : '');
   function change(patch: Partial<typeof draft>) {
-    draft = { ...draft, ...patch }; status = 'idle'; error = hostError = portError = authError = '';
+    if (formState.kind === 'testing') formState.controller.abort();
+    draft = { ...draft, ...patch };
+    formState = { kind: 'idle' };
+    hostError = portError = authError = '';
   }
   function validate() {
     hostError = portError = authError = '';
@@ -45,19 +59,27 @@
   }
   async function save(e: SubmitEvent) {
     e.preventDefault(); if (!validate() || modeLocked) return;
-    status = 'saving'; error = '';
+    if (formState.kind === 'testing') formState.controller.abort();
+    formState = { kind: 'saving' };
     try {
       session.config = await api.setConfig({ metaMode: draft.enabled ? proxy ? 'proxy' : 'direct' : 'off', ...(proxy && !proxyLocked ? { metaProxy: proxyInput() } : {}) });
-      draft = initial(); saved = initial(); editPassword = !draft.passwordStored; showPassword = false; status = 'saved';
-    } catch (err) { error = errorText(err instanceof ApiError ? err.code : 'unknown'); status = 'idle'; }
+      draft = initial(); saved = initial(); replacingPassword = false; showPassword = false;
+      formState = { kind: 'saved' };
+    } catch (err) {
+      formState = { kind: 'saveFailed', error: errorText(err instanceof ApiError ? err.code : 'unknown') };
+    }
   }
   async function test() {
     if (!validate()) return;
-    controller?.abort(); controller = new AbortController(); status = 'testing'; error = '';
-    try { await api.testMetadataProxy(proxyInput(), controller.signal); status = 'passed'; }
-    catch (err) {
+    if (formState.kind === 'testing') formState.controller.abort();
+    const controller = new AbortController();
+    formState = { kind: 'testing', controller };
+    try {
+      await api.testMetadataProxy(proxyInput(), controller.signal);
+      formState = { kind: 'testPassed' };
+    } catch (err) {
       if (controller.signal.aborted) return;
-      error = errorText(err instanceof ApiError ? err.code : 'unknown'); status = 'failed';
+      formState = { kind: 'testFailed', error: errorText(err instanceof ApiError ? err.code : 'unknown') };
     }
   }
 </script>
@@ -93,12 +115,12 @@
           <div class="auth-fields">
             <div class="input"><label for="metadata-user">{t('metadata.user')}</label><input id="metadata-user" class="field" value={draft.username} disabled={proxyLocked} maxlength="255" autocomplete="off" oninput={e => change({ username: e.currentTarget.value })} /></div>
             <div class="input">
-              <label for={canKeepPassword && !editPassword ? undefined : 'metadata-password'}>{t('metadata.password')}</label>
-              {#if canKeepPassword && !editPassword}
-                <div class="secret stored"><span class="hint">{t('settings.saved')}</span><Button size="sm" disabled={proxyLocked} onclick={() => editPassword = true}>{t('metadata.replace')}</Button><Button size="sm" variant="ghost" disabled={proxyLocked} onclick={() => { change({ password: '', passwordStored: false }); editPassword = true; }}>{t('metadata.remove')}</Button></div>
+              <label for={secretMode === 'stored' ? undefined : 'metadata-password'}>{t('metadata.password')}</label>
+              {#if secretMode === 'stored'}
+                <div class="secret stored"><span class="hint">{t('settings.saved')}</span><Button size="sm" disabled={proxyLocked} onclick={() => (replacingPassword = true)}>{t('metadata.replace')}</Button><Button size="sm" variant="ghost" disabled={proxyLocked} onclick={() => { change({ password: '', passwordStored: false }); replacingPassword = false; }}>{t('metadata.remove')}</Button></div>
               {:else}
-                <div class="secret"><input id="metadata-password" class="field" type={showPassword ? 'text' : 'password'} value={draft.password} disabled={proxyLocked} maxlength="255" autocomplete="new-password" placeholder={t(canKeepPassword ? 'metadata.keepPassword' : 'metadata.enterPassword')} oninput={e => change({ password: e.currentTarget.value })} /><Button variant="ghost" disabled={proxyLocked || !draft.password} aria-pressed={showPassword} onclick={() => showPassword = !showPassword}>{t(showPassword ? 'metadata.hide' : 'metadata.show')}</Button></div>
-                {#if canKeepPassword}<Button size="sm" variant="ghost" disabled={proxyLocked} onclick={() => { change({ password: '' }); editPassword = false; showPassword = false; }}>{t('metadata.cancelReplace')}</Button>{/if}
+                <div class="secret"><input id="metadata-password" class="field" type={showPassword ? 'text' : 'password'} value={draft.password} disabled={proxyLocked} maxlength="255" autocomplete="new-password" placeholder={t(secretMode === 'replacing' ? 'metadata.keepPassword' : 'metadata.enterPassword')} oninput={e => change({ password: e.currentTarget.value })} /><Button variant="ghost" disabled={proxyLocked || !draft.password} aria-pressed={showPassword} onclick={() => showPassword = !showPassword}>{t(showPassword ? 'metadata.hide' : 'metadata.show')}</Button></div>
+                {#if secretMode === 'replacing'}<Button size="sm" variant="ghost" disabled={proxyLocked} onclick={() => { change({ password: '' }); replacingPassword = false; showPassword = false; }}>{t('metadata.cancelReplace')}</Button>{/if}
               {/if}
             </div>
           </div>
@@ -108,8 +130,8 @@
       {#if draft.mode !== 'environment'}<p class="hint">{t(proxy ? 'metadata.proxyHint' : 'settings.metaDirectHint')}</p>{/if}
     </fieldset>
   {:else}<p class="hint">{t('settings.metaOffHint')}</p>{/if}
-  <div class="actions"><Button type="submit" loading={status === 'saving'} disabled={!dirty || modeLocked || busy}>{t('act.save')}</Button>{#if proxy}<Button variant="ghost" disabled={proxyLocked || status === 'saving'} loading={status === 'testing'} onclick={test}>{t(status === 'testing' ? 'metadata.testing' : status === 'failed' ? 'metadata.retry' : 'metadata.test')}</Button>{/if}</div>
-  <div role="status" aria-live="polite" class={error ? 'error-text' : 'hint'}>{error || (status === 'saved' ? t('metadata.saved') : status === 'passed' ? t('metadata.passed') : status === 'testing' ? t('metadata.progress') : dirty ? t('metadata.unsaved') : '')}</div>
+  <div class="actions"><Button type="submit" loading={formState.kind === 'saving'} disabled={!dirty || modeLocked || busy}>{t('act.save')}</Button>{#if proxy}<Button variant="ghost" disabled={proxyLocked || formState.kind === 'saving'} loading={formState.kind === 'testing'} onclick={test}>{t(formState.kind === 'testing' ? 'metadata.testing' : formState.kind === 'testFailed' ? 'metadata.retry' : 'metadata.test')}</Button>{/if}</div>
+  <div role="status" aria-live="polite" class={formError ? 'error-text' : 'hint'}>{formError || (formState.kind === 'saved' ? t('metadata.saved') : formState.kind === 'testPassed' ? t('metadata.passed') : formState.kind === 'testing' ? t('metadata.progress') : dirty ? t('metadata.unsaved') : '')}</div>
 </form>
 
 <style>

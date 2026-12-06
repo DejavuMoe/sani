@@ -12,6 +12,35 @@ import (
 	"github.com/DejavuMoe/sani/internal/store"
 )
 
+type MetaMode string
+
+const (
+	MetaModeOff         MetaMode = "off"
+	MetaModeDirect      MetaMode = "direct"
+	MetaModeProxy       MetaMode = "proxy"
+	MetaModeEnvironment MetaMode = "environment"
+)
+
+func (m MetaMode) validStored() bool {
+	return m == MetaModeOff || m == MetaModeDirect || m == MetaModeProxy
+}
+
+type SettingSource string
+
+const (
+	SourceDefault  SettingSource = "default"
+	SourceSettings SettingSource = "settings"
+	SourceEnv      SettingSource = "env"
+)
+
+type BaseSource string
+
+const (
+	BaseSourceEnv     BaseSource = "env"
+	BaseSourceSetting BaseSource = "setting"
+	BaseSourceRequest BaseSource = "request"
+)
+
 type creationSettings struct {
 	Version           int            `json:"version,omitempty"`
 	SlugLength        *int           `json:"slugLength,omitempty"`
@@ -19,7 +48,7 @@ type creationSettings struct {
 	FileSlugLength    *int           `json:"fileSlugLength,omitempty"`
 	ExcludeConfusable *bool          `json:"excludeConfusable,omitempty"`
 	MaxFileSize       *int64         `json:"maxFileSize,omitempty"`
-	MetaMode          *string        `json:"metaMode,omitempty"`
+	MetaMode          *MetaMode      `json:"metaMode,omitempty"`
 	MetaProxy         *metadataProxy `json:"metaProxy,omitempty"`
 }
 
@@ -32,12 +61,12 @@ type runtimeSettings struct {
 	fileSlugLength    int
 	excludeConfusable bool
 	maxFileSize       int64
-	metaMode          string
-	sources           map[string]string
+	metaMode          MetaMode
+	sources           map[string]SettingSource
 }
 
 func (s *Server) settingsFor(v creationSettings) (*runtimeSettings, error) {
-	c := &runtimeSettings{stored: v, slugLength: s.opt.SlugLength, textSlugLength: s.opt.TextSlugLength, fileSlugLength: s.opt.FileSlugLength, excludeConfusable: !s.opt.IncludeConfusable, maxFileSize: s.opt.MaxFileBytes, metaMode: "off", sources: map[string]string{}}
+	c := &runtimeSettings{stored: v, slugLength: s.opt.SlugLength, textSlugLength: s.opt.TextSlugLength, fileSlugLength: s.opt.FileSlugLength, excludeConfusable: !s.opt.IncludeConfusable, maxFileSize: s.opt.MaxFileBytes, metaMode: MetaModeOff, sources: map[string]SettingSource{}}
 	c.proxy = v.MetaProxy
 	c.proxyFetcher = s.proxyFetcher
 	if s.opt.MetaProxy != "" {
@@ -54,79 +83,79 @@ func (s *Server) settingsFor(v creationSettings) (*runtimeSettings, error) {
 		}
 	}
 	if s.opt.FetchMeta {
-		c.metaMode = "direct"
+		c.metaMode = MetaModeDirect
 		if s.fetcher.EnvironmentProxyConfigured() {
-			c.metaMode = "environment"
+			c.metaMode = MetaModeEnvironment
 		}
 		if c.proxyFetcher != nil {
-			c.metaMode = "proxy"
+			c.metaMode = MetaModeProxy
 		}
 	}
 	for _, key := range []string{"slugLength", "textSlugLength", "fileSlugLength", "excludeConfusable", "maxFileSize", "metaMode", "metaProxy"} {
-		c.sources[key] = "default"
+		c.sources[key] = SourceDefault
 	}
 	if v.SlugLength != nil {
 		c.slugLength = *v.SlugLength
-		c.sources["slugLength"] = "settings"
+		c.sources["slugLength"] = SourceSettings
 	}
 	if v.TextSlugLength != nil {
 		c.textSlugLength = *v.TextSlugLength
-		c.sources["textSlugLength"] = "settings"
+		c.sources["textSlugLength"] = SourceSettings
 	}
 	if v.FileSlugLength != nil {
 		c.fileSlugLength = *v.FileSlugLength
-		c.sources["fileSlugLength"] = "settings"
+		c.sources["fileSlugLength"] = SourceSettings
 	}
 	if v.ExcludeConfusable != nil {
 		c.excludeConfusable = *v.ExcludeConfusable
-		c.sources["excludeConfusable"] = "settings"
+		c.sources["excludeConfusable"] = SourceSettings
 	}
 	if v.MaxFileSize != nil {
 		c.maxFileSize = *v.MaxFileSize
-		c.sources["maxFileSize"] = "settings"
+		c.sources["maxFileSize"] = SourceSettings
 	}
 	if v.MetaMode != nil {
 		c.metaMode = *v.MetaMode
-		c.sources["metaMode"] = "settings"
+		c.sources["metaMode"] = SourceSettings
 	}
 	if s.opt.SlugLengthFromEnv {
 		c.slugLength = s.opt.SlugLength
-		c.sources["slugLength"] = "env"
+		c.sources["slugLength"] = SourceEnv
 	}
 	if s.opt.TextSlugLengthFromEnv {
 		c.textSlugLength = s.opt.TextSlugLength
-		c.sources["textSlugLength"] = "env"
+		c.sources["textSlugLength"] = SourceEnv
 	}
 	if s.opt.FileSlugLengthFromEnv {
 		c.fileSlugLength = s.opt.FileSlugLength
-		c.sources["fileSlugLength"] = "env"
+		c.sources["fileSlugLength"] = SourceEnv
 	}
 	if s.opt.ExcludeConfusableFromEnv {
 		c.excludeConfusable = !s.opt.IncludeConfusable
-		c.sources["excludeConfusable"] = "env"
+		c.sources["excludeConfusable"] = SourceEnv
 	}
 	if s.opt.MaxFileFromEnv {
 		c.maxFileSize = s.opt.MaxFileBytes
-		c.sources["maxFileSize"] = "env"
+		c.sources["maxFileSize"] = SourceEnv
 	}
 	if s.opt.FetchMetaFromEnv {
-		c.metaMode = "off"
+		c.metaMode = MetaModeOff
 		if s.opt.FetchMeta {
-			c.metaMode = "direct"
+			c.metaMode = MetaModeDirect
 			if s.fetcher.EnvironmentProxyConfigured() {
-				c.metaMode = "environment"
+				c.metaMode = MetaModeEnvironment
 			}
 			if c.proxyFetcher != nil {
-				c.metaMode = "proxy"
+				c.metaMode = MetaModeProxy
 			}
 		}
-		c.sources["metaMode"] = "env"
+		c.sources["metaMode"] = SourceEnv
 	}
 	if v.MetaProxy != nil {
-		c.sources["metaProxy"] = "settings"
+		c.sources["metaProxy"] = SourceSettings
 	}
 	if s.opt.MetaProxy != "" {
-		c.sources["metaProxy"] = "env"
+		c.sources["metaProxy"] = SourceEnv
 	}
 	return c, nil
 }
@@ -183,20 +212,20 @@ func validCreation(v creationSettings) bool {
 		(v.FileSlugLength == nil || *v.FileSlugLength >= 3 && *v.FileSlugLength <= 32) &&
 		(v.MaxFileSize == nil || *v.MaxFileSize >= 1_000_000 && *v.MaxFileSize <= 4_096_000_000 && *v.MaxFileSize%1_000_000 == 0) &&
 		(v.MetaProxy == nil || v.MetaProxy.valid()) &&
-		(v.MetaMode == nil || *v.MetaMode == "off" || *v.MetaMode == "direct" || *v.MetaMode == "proxy")
+		(v.MetaMode == nil || v.MetaMode.validStored())
 }
 
 func (s *Server) metadataFetcher() *meta.Fetcher {
 	cfg := s.settings.Load()
 	switch cfg.metaMode {
-	case "direct":
+	case MetaModeDirect:
 		if cfg.stored.MetaMode == nil {
 			return s.fetcher
 		}
 		return s.directFetcher
-	case "environment":
+	case MetaModeEnvironment:
 		return s.fetcher
-	case "proxy":
+	case MetaModeProxy:
 		return cfg.proxyFetcher
 	default:
 		return nil
@@ -234,7 +263,7 @@ func (s *Server) patchConfig(w http.ResponseWriter, r *http.Request) {
 		values[store.SettingBaseURL] = base
 	}
 	for key, set := range map[string]bool{"slugLength": in.SlugLength != nil, "textSlugLength": in.TextSlugLength != nil, "fileSlugLength": in.FileSlugLength != nil, "excludeConfusable": in.ExcludeConfusable != nil, "maxFileSize": in.MaxFileSize != nil, "metaMode": in.MetaMode != nil} {
-		if set && current.sources[key] == "env" {
+		if set && current.sources[key] == SourceEnv {
 			writeError(w, http.StatusConflict, "config_env", "this setting is fixed by an environment variable")
 			return
 		}
@@ -258,7 +287,7 @@ func (s *Server) patchConfig(w http.ResponseWriter, r *http.Request) {
 		v.MetaMode = in.MetaMode
 	}
 	if in.MetaProxy != nil {
-		if current.sources["metaProxy"] == "env" || current.sources["metaMode"] == "env" {
+		if current.sources["metaProxy"] == SourceEnv || current.sources["metaMode"] == SourceEnv {
 			writeError(w, http.StatusConflict, "config_env", "this setting is fixed by an environment variable")
 			return
 		}
@@ -273,7 +302,7 @@ func (s *Server) patchConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "config_invalid", "invalid creation settings")
 		return
 	}
-	if in.MetaMode != nil && *in.MetaMode == "proxy" && s.proxyFetcher == nil && v.MetaProxy == nil {
+	if in.MetaMode != nil && *in.MetaMode == MetaModeProxy && s.proxyFetcher == nil && v.MetaProxy == nil {
 		writeError(w, http.StatusConflict, "proxy_missing", "configure a metadata proxy first")
 		return
 	}

@@ -19,16 +19,20 @@ const shardCount = 64
 // Entry is an immutable redirect target plus a live click counter used to
 // enforce click limits.
 type Entry struct {
-	ID        int64
-	Location  string // value for the Location header
-	Code      int
-	Enabled   bool
-	Kind      uint8  // 0 redirects; other kinds share content and have no Location
-	ExpiresAt int64  // unix ms, 0 = never
-	MaxClicks int64  // 0 = unlimited
-	Password  string // access password; empty means none
-	Clicks    *atomic.Int64
+	ID          int64
+	Location    string   // value for the Location header
+	LocationHdr []string // pre-allocated Location header slice for zero-alloc redirects
+	Code        int
+	Enabled     bool
+	Kind        uint8  // 0 redirects; other kinds share content and have no Location
+	ExpiresAt   int64  // unix ms, 0 = never
+	MaxClicks   int64  // 0 = unlimited
+	Password    string // access password; empty means none
+	Clicks      *atomic.Int64
 }
+
+// IsURL reports whether the entry is a redirect link rather than shared content.
+func (e *Entry) IsURL() bool { return e.Kind == 0 }
 
 // LoadFunc fetches the entry for a key; it returns (nil, nil) when the key
 // does not exist.
@@ -38,6 +42,7 @@ type shard struct {
 	mu   sync.RWMutex
 	hits map[string]*Entry
 	miss map[string]struct{}
+	_    [24]byte // pad to 64 bytes on 64-bit to avoid false sharing across shards
 }
 
 type call struct {

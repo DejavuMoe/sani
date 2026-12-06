@@ -8,6 +8,7 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 # One pnpm workspace: web/ (the admin app) and docs/ (the documentation site).
 install:
 	$(RUN) pnpm install --frozen-lockfile
+	@if git rev-parse --git-dir >/dev/null 2>&1; then git config core.hooksPath .githooks; fi
 
 # Formatting, vet and type checks, and the docs-against-source sync check.
 check:

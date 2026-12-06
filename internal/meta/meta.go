@@ -297,16 +297,11 @@ loop:
 			break loop
 		case html.StartTagToken, html.SelfClosingTagToken:
 			name, hasAttr := z.TagName()
-			attrs := map[string]string{}
-			for hasAttr {
-				var k, v []byte
-				k, v, hasAttr = z.TagAttr()
-				attrs[string(k)] = string(v)
-			}
 			switch string(name) {
 			case "title":
 				inTitle = !haveTitle
 			case "meta":
+				attrs := readAttrs(z, hasAttr)
 				key := strings.ToLower(attrs["property"])
 				if key == "" {
 					key = strings.ToLower(attrs["name"])
@@ -322,6 +317,7 @@ loop:
 					}
 				}
 			case "base":
+				attrs := readAttrs(z, hasAttr)
 				if href := attrs["href"]; href != "" && len(href) <= links.MaxURLLength {
 					if u, err := base.Parse(href); err == nil && len(u.String()) <= links.MaxURLLength {
 						base = u
@@ -332,6 +328,7 @@ loop:
 				if len(icons) >= maxIconCandidates {
 					continue
 				}
+				attrs := readAttrs(z, hasAttr)
 				if ref, ok := iconCandidate(attrs, base); ok {
 					icons = append(icons, ref)
 				}
@@ -372,6 +369,19 @@ loop:
 	}
 }
 
+func readAttrs(z *html.Tokenizer, hasAttr bool) map[string]string {
+	if !hasAttr {
+		return nil
+	}
+	attrs := make(map[string]string, 4)
+	for hasAttr {
+		var k, v []byte
+		k, v, hasAttr = z.TagAttr()
+		attrs[string(k)] = string(v)
+	}
+	return attrs
+}
+
 func iconCandidate(attrs map[string]string, base *url.URL) (iconRef, bool) {
 	rel := " " + strings.ToLower(attrs["rel"]) + " "
 	href := strings.TrimSpace(attrs["href"])
@@ -380,6 +390,9 @@ func iconCandidate(attrs map[string]string, base *url.URL) (iconRef, bool) {
 	}
 	var abs string
 	if strings.HasPrefix(href, "data:") {
+		if len(href) > maxIconBytes*3+128 {
+			return iconRef{}, false
+		}
 		abs = href
 	} else {
 		if len(href) > links.MaxURLLength {
@@ -482,14 +495,30 @@ func imageType(declared string, data []byte) (string, bool) {
 	if strings.HasPrefix(sniffed, "image/") {
 		return sniffed, true
 	}
-	head := strings.ToLower(string(data[:min(len(data), 512)]))
-	if (declared == "image/svg+xml" || strings.Contains(head, "<svg")) && strings.Contains(strings.ToLower(string(data)), "<svg") {
+	head := data[:min(len(data), 512)]
+	if containsSVG(head) || (declared == "image/svg+xml" && containsSVG(data)) {
 		return "image/svg+xml", true
 	}
 	return "", false
 }
 
+// containsSVG scans for "<svg" case-insensitively without copying data.
+func containsSVG(data []byte) bool {
+	for i := 0; i+4 <= len(data); i++ {
+		if data[i] == '<' &&
+			(data[i+1] == 's' || data[i+1] == 'S') &&
+			(data[i+2] == 'v' || data[i+2] == 'V') &&
+			(data[i+3] == 'g' || data[i+3] == 'G') {
+			return true
+		}
+	}
+	return false
+}
+
 func decodeDataURI(raw string) (string, []byte, error) {
+	if len(raw) > maxIconBytes*3+128 {
+		return "", nil, errors.New("icon too large")
+	}
 	meta, payload, ok := strings.Cut(strings.TrimPrefix(raw, "data:"), ",")
 	if !ok {
 		return "", nil, errors.New("malformed data URI")
@@ -497,8 +526,15 @@ func decodeDataURI(raw string) (string, []byte, error) {
 	var data []byte
 	var err error
 	if strings.HasSuffix(meta, ";base64") {
+		// Reject oversized payloads before allocating the decoded buffer.
+		if base64.StdEncoding.DecodedLen(len(payload)) > maxIconBytes+2 {
+			return "", nil, errors.New("icon too large")
+		}
 		data, err = base64.StdEncoding.DecodeString(payload)
 	} else {
+		if len(payload) > maxIconBytes*3 {
+			return "", nil, errors.New("icon too large")
+		}
 		var s string
 		s, err = url.PathUnescape(payload)
 		data = []byte(s)

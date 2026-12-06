@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"net/http"
 	"strings"
 	"time"
@@ -40,7 +39,7 @@ func (s *Server) redirect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Texts and files open under /p/, not here.
-	if e == nil || e.Kind != 0 {
+	if e == nil || !e.IsURL() {
 		s.pages.render(w, r, pageNotFound, slug)
 		return
 	}
@@ -54,7 +53,7 @@ func (s *Server) redirect(w http.ResponseWriter, r *http.Request) {
 			s.pages.render(w, r, pageGone, slug)
 			return
 		}
-		if !s.guard(w, r, e, slug) {
+		if s.guard(w, r, e, slug) != unlockProceed {
 			return
 		}
 		// The form's own page is the Referer; it says nothing about where
@@ -71,12 +70,14 @@ func (s *Server) redirect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	loc := e.Location
-	if s.opt.ForwardQuery && r.URL.RawQuery != "" {
-		loc = mergeQuery(loc, r.URL.RawQuery)
-	}
 	h := w.Header()
-	h["Location"] = []string{loc}
+	if s.opt.ForwardQuery && r.URL.RawQuery != "" {
+		h["Location"] = []string{mergeQuery(e.Location, r.URL.RawQuery)}
+	} else if len(e.LocationHdr) > 0 {
+		h["Location"] = e.LocationHdr
+	} else {
+		h["Location"] = []string{e.Location}
+	}
 	if r.Method == http.MethodPost {
 		h["Cache-Control"] = cacheLimited
 		w.WriteHeader(http.StatusSeeOther)
@@ -99,51 +100,98 @@ func (s *Server) countable(r *http.Request) bool {
 	return r.Method == http.MethodGet && s.countableVisit(r)
 }
 
+// firstHeader reads an already-canonicalized header directly from the map to
+// skip textproto.CanonicalMIMEHeaderKey on the redirect hot path.
+func firstHeader(h http.Header, canonical string) string {
+	if v := h[canonical]; len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
 // countableVisit is countable without the method check, for the password
 // form's POST, which is the visit itself.
 func (s *Server) countableVisit(r *http.Request) bool {
 	h := r.Header
-	if p := h.Get("Sec-Purpose"); p != "" && strings.Contains(p, "prefetch") {
+	if p := firstHeader(h, "Sec-Purpose"); p != "" && strings.Contains(p, "prefetch") {
 		return false
 	}
-	if p := h.Get("Purpose"); p != "" && strings.Contains(p, "prefetch") {
+	if p := firstHeader(h, "Purpose"); p != "" && strings.Contains(p, "prefetch") {
 		return false
 	}
-	if h.Get(meta.PreviewHeader) != "" {
+	if firstHeader(h, meta.PreviewHeader) != "" {
 		return false
 	}
-	if isBot(r.UserAgent()) {
+	if isBot(firstHeader(h, "User-Agent")) {
 		return false
 	}
-	if ref := h.Get("Referer"); ref != "" && fromAdmin(ref, r.Host) {
+	if ref := firstHeader(h, "Referer"); ref != "" && fromAdmin(ref, r.Host) {
 		return false
 	}
 	return true
 }
 
-var botMarkers = [][]byte{
-	[]byte("bot"), []byte("spider"), []byte("crawl"), []byte("slurp"), []byte("preview"),
-	[]byte("facebookexternalhit"), []byte("meta-externalagent"), []byte("embedly"), []byte("whatsapp"),
-	[]byte("vkshare"), []byte("skypeuripreview"), []byte("headless"), []byte("lighthouse"), []byte("pingdom"),
-	[]byte("uptime"), []byte("monitor"), []byte("curl/"), []byte("wget/"), []byte("python"), []byte("go-http-client"),
-	[]byte("okhttp"), []byte("java/"), []byte("libwww"), []byte("httpclient"), []byte("axios/"), []byte("node-fetch"),
-	[]byte("scrapy"), []byte("feedfetcher"), []byte("mastodon"), []byte("pleroma"), []byte("misskey"),
+type botMarker struct {
+	b1   byte   // second byte (lowercase ASCII letter)
+	rest string // marker[2:]
+	n    int    // total marker length
+}
+
+var botByFirst [26][]botMarker
+
+func init() {
+	markers := []string{
+		"bot", "spider", "crawl", "slurp", "preview",
+		"facebookexternalhit", "meta-externalagent", "embedly", "whatsapp",
+		"vkshare", "skypeuripreview", "headless", "lighthouse", "pingdom",
+		"uptime", "monitor", "curl/", "wget/", "python", "go-http-client",
+		"okhttp", "java/", "libwww", "httpclient", "axios/", "node-fetch",
+		"scrapy", "feedfetcher", "mastodon", "pleroma", "misskey",
+	}
+	for _, m := range markers {
+		idx := m[0] - 'a'
+		botByFirst[idx] = append(botByFirst[idx], botMarker{b1: m[1], rest: m[2:], n: len(m)})
+	}
+}
+
+func matchLowerASCII(s, lower string) bool {
+	for i := 0; i < len(lower); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func isBot(ua string) bool {
-	if ua == "" {
+	n := len(ua)
+	if n == 0 {
 		return true
 	}
-	var buf [512]byte
-	b := buf[:copy(buf[:], ua)]
-	for i, c := range b {
-		if c >= 'A' && c <= 'Z' {
-			b[i] = c + ('a' - 'A')
-		}
+	if n > 512 {
+		n = 512
 	}
-	for _, m := range botMarkers {
-		if bytes.Contains(b, m) {
-			return true
+	for i := 0; i < n-2; i++ {
+		c := ua[i] | 0x20
+		if c < 'a' || c > 'z' {
+			continue
+		}
+		ms := botByFirst[c-'a']
+		if len(ms) == 0 {
+			continue
+		}
+		c1 := ua[i+1] | 0x20
+		for _, m := range ms {
+			if c1 != m.b1 {
+				continue
+			}
+			if i+m.n <= n && matchLowerASCII(ua[i+2:i+m.n], m.rest) {
+				return true
+			}
 		}
 	}
 	return false

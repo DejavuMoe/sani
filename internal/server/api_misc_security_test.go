@@ -90,7 +90,7 @@ func TestCSVFormulaExportAndJSONRoundTrip(t *testing.T) {
 	if r.status != http.StatusOK || r.json()["created"] != float64(len(cases)) {
 		t.Fatalf("import: %d %s", r.status, r.body)
 	}
-	all, err := target.srv.store.AllLinks(ctx)
+	all, _, err := target.srv.store.ExportLinks(ctx)
 	if err != nil || len(all) != len(cases) {
 		t.Fatalf("imported rows: %d, %v", len(all), err)
 	}

@@ -8,10 +8,39 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DejavuMoe/sani/internal/meta"
 )
+
+// cooldownGate serializes a single operation with a minimum spacing between starts.
+type cooldownGate struct {
+	mu      sync.Mutex
+	running bool
+	next    time.Time
+	wait    time.Duration
+}
+
+func (g *cooldownGate) TryAcquire(now time.Time) (bool, time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.running {
+		return false, g.wait
+	}
+	if now.Before(g.next) {
+		return false, g.next.Sub(now)
+	}
+	g.running = true
+	g.next = now.Add(g.wait)
+	return true, 0
+}
+
+func (g *cooldownGate) Release() {
+	g.mu.Lock()
+	g.running = false
+	g.mu.Unlock()
+}
 
 // Stored only in the restricted instance database, never returned as a DTO.
 type metadataProxy struct {
@@ -107,7 +136,7 @@ func (s *Server) testMetadataProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := s.settings.Load()
-	if cfg.sources["metaProxy"] == "env" || cfg.sources["metaMode"] == "env" {
+	if cfg.sources["metaProxy"] == SourceEnv || cfg.sources["metaMode"] == SourceEnv {
 		writeError(w, http.StatusConflict, "config_env", "this setting is fixed by an environment variable")
 		return
 	}
@@ -122,17 +151,12 @@ func (s *Server) testMetadataProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	// One global test at a time, at most one start per five seconds. No map
 	// keyed by client input, and no slow network operation under settingsMu.
-	s.metaTestMu.Lock()
-	now := time.Now()
-	if s.metaTesting || now.Before(s.metaTestNext) {
-		s.metaTestMu.Unlock()
+	if ok, _ := s.metaTest.TryAcquire(time.Now()); !ok {
 		w.Header().Set("Retry-After", "5")
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "wait before testing again")
 		return
 	}
-	s.metaTesting, s.metaTestNext = true, now.Add(5*time.Second)
-	s.metaTestMu.Unlock()
-	defer func() { s.metaTestMu.Lock(); s.metaTesting = false; s.metaTestMu.Unlock() }()
+	defer s.metaTest.Release()
 	f, err := meta.NewProxy(p.url())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "config_invalid", "invalid proxy configuration")

@@ -1,8 +1,10 @@
+import { untrack } from 'svelte';
+
 /** Where an asynchronously loaded value stands. */
-export type ResourcePhase = 'idle' | 'loading' | 'ready' | 'failed';
+type ResourcePhase = 'idle' | 'loading' | 'ready' | 'failed';
 
 /** What a load settled with: the value, the error, or nothing (superseded). */
-export type ResourceOutcome<T> =
+type ResourceOutcome<T> =
   | { status: 'ready'; value: T }
   | { status: 'failed'; error: unknown }
   | { status: 'stale' };
@@ -40,7 +42,7 @@ export class Resource<T> {
     fn: (signal: AbortSignal) => Promise<T>,
     isCurrent?: () => boolean,
   ): Promise<ResourceOutcome<T>> {
-    const prev = this.phase;
+    const prev = untrack(() => this.phase);
     const seq = ++this.seq;
     this.ctrl?.abort();
     const ctrl = (this.ctrl = new AbortController());
@@ -75,5 +77,14 @@ export class Resource<T> {
     if (this.phase === 'loading') {
       this.phase = this.value !== null ? 'ready' : 'idle';
     }
+  }
+
+  /** Drops any load in flight and clears the cached value. */
+  reset(): void {
+    ++this.seq;
+    this.ctrl?.abort();
+    this.ctrl = null;
+    this.value = null;
+    this.phase = 'idle';
   }
 }

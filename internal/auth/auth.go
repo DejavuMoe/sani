@@ -79,7 +79,7 @@ func VerifyPassword(password, encoded string) bool {
 	if _, err := fmt.Sscanf(parts[2], "v=%d", &version); err != nil || version != argon2.Version {
 		return false
 	}
-	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &mem, &t, &p); err != nil || mem > 256*1024 || t > 16 || p == 0 {
+	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &mem, &t, &p); err != nil || mem == 0 || mem > 256*1024 || t == 0 || t > 16 || p == 0 {
 		return false
 	}
 	salt, err := b64.DecodeString(parts[4])
@@ -174,15 +174,41 @@ func (l *Limiter) Reset(key string) {
 // maxTracked bounds the keys a limiter remembers.
 const maxTracked = 10000
 
-// prune drops expired entries, then arbitrary ones if the map is still full.
+// prune drops expired entries, then evicts non-blocked entries (lowest
+// failure count first) before ever dropping an actively locked-out key.
 func (l *Limiter) prune(now time.Time) {
+	target := maxTracked * 9 / 10
 	for k, f := range l.hits {
 		if now.Sub(f.start) >= l.window {
 			delete(l.hits, k)
 		}
 	}
+	if len(l.hits) < target {
+		return
+	}
+	maxStep := min(l.max-1, 8)
+	for threshold := 1; threshold <= maxStep && len(l.hits) >= target; threshold++ {
+		for k, f := range l.hits {
+			if len(l.hits) < target {
+				return
+			}
+			if f.n <= threshold {
+				delete(l.hits, k)
+			}
+		}
+	}
+	if len(l.hits) >= target {
+		for k, f := range l.hits {
+			if len(l.hits) < target {
+				return
+			}
+			if f.n < l.max {
+				delete(l.hits, k)
+			}
+		}
+	}
 	for k := range l.hits {
-		if len(l.hits) < maxTracked*9/10 {
+		if len(l.hits) < target {
 			break
 		}
 		delete(l.hits, k)

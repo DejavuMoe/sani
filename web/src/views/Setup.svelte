@@ -3,6 +3,7 @@
   import AuthShell from '../components/AuthShell.svelte';
   import Button from '../components/Button.svelte';
   import { api, ApiError } from '../lib/api';
+  import { AuthForm } from '../lib/auth-form.svelte';
   import { errorText, t } from '../lib/i18n.svelte';
   import { session } from '../lib/session.svelte';
 
@@ -14,52 +15,40 @@
     return found;
   }
 
+  const auth = new AuthForm<'code' | 'password' | 'confirm' | 'other'>();
   let code = $state(codeFromHash());
   let password = $state('');
   let confirm = $state('');
-  let busy = $state(false);
-  let wait = $state(0);
-  let error = $state<{ field: 'code' | 'password' | 'confirm' | 'other'; text: string } | null>(null);
   let codeField = $state<HTMLInputElement>();
   let passwordField = $state<HTMLInputElement>();
-  let timer: ReturnType<typeof setInterval> | undefined;
 
   onMount(() => (code ? passwordField : codeField)?.focus());
-  onDestroy(() => clearInterval(timer));
-
-  function countdown(seconds: number) {
-    wait = seconds;
-    const show = () => (error = wait > 0 ? { field: 'other', text: t('auth.rateLimited', { s: wait }) } : null);
-    clearInterval(timer);
-    timer = setInterval(() => {
-      wait -= 1;
-      if (wait <= 0) clearInterval(timer);
-      show();
-    }, 1000);
-    show();
-  }
+  onDestroy(() => auth.destroy());
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (busy || wait > 0) return;
-    if (!code.trim()) return void (error = { field: 'code', text: t('setup.codeMissing') });
-    if ([...password].length < 8) return void (error = { field: 'password', text: t('setup.short') });
-    if (password !== confirm) return void (error = { field: 'confirm', text: t('setup.mismatch') });
-    busy = true;
-    error = null;
+    if (auth.busy || auth.locked) return;
+    if (!code.trim()) return auth.fail('code', t('setup.codeMissing'));
+    if ([...password].length < 8) return auth.fail('password', t('setup.short'));
+    if (password !== confirm) return auth.fail('confirm', t('setup.mismatch'));
+    if (!auth.beginSubmit()) return;
     try {
       await api.setup(password, code);
       await session.enter();
+      auth.reset();
     } catch (err) {
       const c = err instanceof ApiError ? err.code : 'unknown';
-      if (c === 'already_setup') session.state = 'login';
-      else if (c === 'rate_limited' && err instanceof ApiError) countdown(err.retryAfter ?? 60);
-      else if (c === 'setup_code') {
-        error = { field: 'code', text: t('err.setup_code') };
+      if (c === 'already_setup') {
+        auth.reset();
+        session.requireLogin();
+      } else if (c === 'rate_limited' && err instanceof ApiError) {
+        auth.rateLimit(err.retryAfter ?? 60);
+      } else if (c === 'setup_code') {
+        auth.fail('code', t('err.setup_code'));
         codeField?.select();
-      } else error = { field: 'other', text: errorText(c) };
-    } finally {
-      busy = false;
+      } else {
+        auth.fail('other', errorText(c));
+      }
     }
   }
 
@@ -83,11 +72,11 @@
       maxlength="64"
       bind:this={codeField}
       bind:value={code}
-      aria-invalid={error?.field === 'code' || undefined}
+      aria-invalid={auth.error?.field === 'code' || undefined}
       aria-describedby="code-hint"
     />
-    {#if error?.field === 'code'}
-      <p class="error-text" id="code-hint" role="alert">{error.text}</p>
+    {#if auth.error?.field === 'code'}
+      <p class="error-text" id="code-hint" role="alert">{auth.error.text}</p>
     {:else}
       <p class="hint" id="code-hint">
         {#each hint as part, i (i)}{#if part === '{cmd}'}<code>docker logs sani</code>{:else}{part}{/if}{/each}
@@ -102,11 +91,11 @@
       autocomplete="new-password"
       bind:this={passwordField}
       bind:value={password}
-      aria-invalid={error?.field === 'password' || undefined}
+      aria-invalid={auth.error?.field === 'password' || undefined}
       aria-describedby="password-hint"
     />
-    {#if error?.field === 'password'}
-      <p class="error-text" id="password-hint" role="alert">{error.text}</p>
+    {#if auth.error?.field === 'password'}
+      <p class="error-text" id="password-hint" role="alert">{auth.error.text}</p>
     {:else}
       <p class="hint" id="password-hint">{t('setup.short')}</p>
     {/if}
@@ -118,13 +107,13 @@
       type="password"
       autocomplete="new-password"
       bind:value={confirm}
-      aria-invalid={error?.field === 'confirm' || undefined}
+      aria-invalid={auth.error?.field === 'confirm' || undefined}
     />
-    {#if error?.field === 'confirm' || error?.field === 'other'}
-      <p class="error-text" role="alert">{error.text}</p>
+    {#if auth.error?.field === 'confirm' || auth.error?.field === 'other'}
+      <p class="error-text" role="alert">{auth.error.text}</p>
     {/if}
 
-    <Button type="submit" variant="primary" size="lg" loading={busy} disabled={wait > 0}>{t('setup.submit')}</Button>
+    <Button type="submit" variant="primary" size="lg" loading={auth.busy} disabled={auth.locked}>{t('setup.submit')}</Button>
   </form>
 </AuthShell>
 

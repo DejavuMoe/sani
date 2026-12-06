@@ -3,51 +3,31 @@
   import AuthShell from '../components/AuthShell.svelte';
   import Button from '../components/Button.svelte';
   import { api, ApiError } from '../lib/api';
+  import { AuthForm } from '../lib/auth-form.svelte';
   import { errorText, t } from '../lib/i18n.svelte';
   import { session } from '../lib/session.svelte';
 
+  const auth = new AuthForm();
   let password = $state('');
-  let busy = $state(false);
-  let error = $state('');
-  let wait = $state(0);
   let shake = $state(false);
   let field = $state<HTMLInputElement>();
-  let timer: ReturnType<typeof setInterval> | undefined;
 
-  onDestroy(() => clearInterval(timer));
+  onDestroy(() => auth.destroy());
   onMount(() => { void tick().then(() => field?.focus()); });
-
-  function countdown(seconds: number) {
-    wait = seconds;
-    clearInterval(timer);
-    timer = setInterval(() => {
-      wait -= 1;
-      if (wait <= 0) {
-        clearInterval(timer);
-        error = '';
-      } else {
-        error = t('auth.rateLimited', { s: wait });
-      }
-    }, 1000);
-    error = t('auth.rateLimited', { s: wait });
-  }
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (busy || wait > 0 || !password) return;
-    busy = true;
-    error = '';
+    if (!password || !auth.beginSubmit()) return;
     try {
       await api.login(password);
       await session.enter();
+      auth.reset();
     } catch (err) {
       const code = err instanceof ApiError ? err.code : 'unknown';
-      if (code === 'rate_limited' && err instanceof ApiError) countdown(err.retryAfter ?? 60);
-      else error = code === 'wrong_password' ? t('auth.wrong') : errorText(code);
+      if (code === 'rate_limited' && err instanceof ApiError) auth.rateLimit(err.retryAfter ?? 60);
+      else auth.fail('other', code === 'wrong_password' ? t('auth.wrong') : errorText(code));
       shake = true;
       field?.select();
-    } finally {
-      busy = false;
     }
   }
 </script>
@@ -69,13 +49,13 @@
       type="password"
       autocomplete="current-password"
       autofocus
-      aria-invalid={!!error || undefined}
-      aria-describedby={error ? 'login-error' : undefined}
+      aria-invalid={!!auth.error || undefined}
+      aria-describedby={auth.error ? 'login-error' : undefined}
       onanimationend={() => (shake = false)}
     />
-    {#if error}<p class="error-text" id="login-error" role="alert">{error}</p>{/if}
-    <Button type="submit" variant="primary" size="lg" loading={busy} disabled={wait > 0}>
-      {busy ? t('auth.signingIn') : t('auth.signIn')}
+    {#if auth.error}<p class="error-text" id="login-error" role="alert">{auth.error.text}</p>{/if}
+    <Button type="submit" variant="primary" size="lg" loading={auth.busy} disabled={auth.locked}>
+      {auth.busy ? t('auth.signingIn') : t('auth.signIn')}
     </Button>
   </form>
 </AuthShell>

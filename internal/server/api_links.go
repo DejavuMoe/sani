@@ -462,12 +462,11 @@ func (s *Server) createURL(r *http.Request, in *linkInput) (*store.Link, bool, e
 	if p.Redirect != nil {
 		l.Redirect = *p.Redirect
 	}
-	switch {
-	case l.Title != "":
-		l.Meta = store.MetaManual
-	case s.metadataFetcher() == nil:
-		l.Meta = store.MetaFailed
-	}
+	title := l.Title
+	l.Title, l.Meta = store.NextMetaState(store.KindURL, "", "", store.MetaPending, store.Patch{
+		Title:     &title,
+		FetchMeta: s.metadataFetcher() != nil,
+	})
 
 	if err := s.saveLink(r, l, p.Slug); err != nil {
 		return nil, false, err
