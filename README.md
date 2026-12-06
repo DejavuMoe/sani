@@ -47,14 +47,14 @@ Open `http://127.0.0.1:8080/admin/` and choose the admin password. The first vis
 
 The `ghcr.io/dejavumoe/sani` image uses digest-pinned `gcr.io/distroless/static-debian13:nonroot` for `linux/amd64` and `linux/arm64`. It runs as UID/GID `65532:65532`, has no shell or package manager, and keeps data in the `/data` volume. The v2.0.0 amd64 image built from source measured about 32 MB uncompressed on 2026-11-17. Confirm that your target version appears in [Releases](https://github.com/DejavuMoe/sani/releases) before deploying.
 
-The template pins `v2.0.1`. Image tags include `v` and match the Git tag and GitHub Release. Use a published version and change the pin explicitly when upgrading. Data is bound from `./sani-data` beside the Compose file to `/data`. Run the `install` command above to create the directory with ownership `65532:65532` so the container can write to it. If an earlier start created a root-owned directory, [repair its permissions](docs/en/guide/deploy.md#data-permissions).
+The template pins `v2.0.2`. Image tags include `v` and match the Git tag and GitHub Release. Use a published version and change the pin explicitly when upgrading. Data is bound from `./sani-data` beside the Compose file to `/data`. Run the `install` command above to create the directory with ownership `65532:65532` so the container can write to it. If an earlier start created a root-owned directory, [repair its permissions](docs/en/guide/deploy.md#data-permissions).
 
 ### A single binary
 
 Every [release](https://github.com/DejavuMoe/sani/releases/latest) has archives for Linux, macOS and Windows, with `SHA256SUMS` and build provenance:
 
 ```sh
-curl -fsSL https://github.com/DejavuMoe/sani/releases/download/v2.0.1/sani-linux-amd64.tar.gz | tar -xz sani
+curl -fsSL https://github.com/DejavuMoe/sani/releases/download/v2.0.2/sani-linux-amd64.tar.gz | tar -xz sani
 SANI_BASE_URL=https://s.example.com ./sani
 ```
 

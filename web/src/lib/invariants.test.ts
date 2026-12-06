@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'svelte/compiler';
 import { describe, expect, it } from 'vitest';
 import { dicts } from './i18n.svelte';
 
@@ -89,18 +90,38 @@ describe('dependency invariants', () => {
 describe('custom control invariants (static Svelte lint)', () => {
   const svelteFiles = walk(join(webDir, 'src'), (name) => name.endsWith('.svelte'));
 
-  function stripScriptAndStyle(src: string): string {
-    return src
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
-      .replace(/<!--[\s\S]*?-->/g, '');
+  type ElementAttr = { type: string; name?: string; value?: unknown };
+  type ElementInfo = { name: string; attributes: ElementAttr[] };
+
+  function walkElements(src: string, visit: (el: ElementInfo) => void): void {
+    const ast = parse(src, { modern: true });
+    const stack: unknown[] = [ast.fragment];
+    while (stack.length) {
+      const node = stack.pop();
+      if (!node || typeof node !== 'object') continue;
+      if (Array.isArray(node)) {
+        for (const item of node) stack.push(item);
+        continue;
+      }
+      const rec = node as Record<string, unknown>;
+      if (rec.type === 'RegularElement' && typeof rec.name === 'string') {
+        visit({
+          name: rec.name,
+          attributes: Array.isArray(rec.attributes) ? (rec.attributes as ElementAttr[]) : [],
+        });
+      }
+      for (const value of Object.values(rec)) {
+        if (value && typeof value === 'object') stack.push(value);
+      }
+    }
   }
 
   it('contains zero native <select> elements', () => {
     const hits: string[] = [];
     for (const file of svelteFiles) {
-      const markup = stripScriptAndStyle(readFileSync(file, 'utf8'));
-      if (/<select\b/i.test(markup)) hits.push(file);
+      walkElements(readFileSync(file, 'utf8'), (el) => {
+        if (el.name.toLowerCase() === 'select') hits.push(file);
+      });
     }
     expect(hits, 'native <select> elements are forbidden').toEqual([]);
   });
@@ -108,24 +129,32 @@ describe('custom control invariants (static Svelte lint)', () => {
   it('contains zero native HTML title= tooltips', () => {
     const hits: string[] = [];
     for (const file of svelteFiles) {
-      const markup = stripScriptAndStyle(readFileSync(file, 'utf8'));
-      // Match lowercase HTML elements with a title= attribute; uppercase tags are Svelte components (e.g. <Dialog title=...>).
-      for (const m of markup.matchAll(/<([a-z][a-z0-9-]*)\b([^>]*)>/g)) {
-        const attrs = m[2];
-        if (/\btitle\s*=/.test(attrs)) {
-          hits.push(`${file}: <${m[1]} ... title=...>`);
+      walkElements(readFileSync(file, 'utf8'), (el) => {
+        if (el.attributes.some((a) => a.type === 'Attribute' && a.name === 'title')) {
+          hits.push(`${file}: <${el.name} ... title=...>`);
         }
-      }
+      });
     }
     expect(hits, 'native HTML title= tooltips are forbidden; use use:tooltip').toEqual([]);
   });
 
   it('contains zero native date/time/color/number inputs', () => {
+    const forbidden = new Set(['date', 'time', 'datetime-local', 'color', 'number']);
     const hits: string[] = [];
     for (const file of svelteFiles) {
-      const markup = stripScriptAndStyle(readFileSync(file, 'utf8'));
-      const m = markup.match(/type\s*=\s*["'](date|time|datetime-local|color|number)["']/i);
-      if (m) hits.push(`${file}: ${m[0]}`);
+      walkElements(readFileSync(file, 'utf8'), (el) => {
+        if (el.name.toLowerCase() !== 'input') return;
+        for (const attr of el.attributes) {
+          if (attr.type !== 'Attribute' || attr.name !== 'type' || !Array.isArray(attr.value)) continue;
+          const text = attr.value
+            .filter((part): part is { type: string; data: string } => typeof part === 'object' && part !== null && (part as { type?: string }).type === 'Text')
+            .map((part) => part.data)
+            .join('')
+            .trim()
+            .toLowerCase();
+          if (forbidden.has(text)) hits.push(`${file}: type="${text}"`);
+        }
+      });
     }
     expect(hits, 'native date/time/color/number inputs are forbidden').toEqual([]);
   });
