@@ -27,9 +27,9 @@
   </main>
 {/if}
 
-{#if session.state === 'ready' || session.expired}
+{#if session.mounted}
   <!-- Keep drafts in memory while reauthentication hides all private UI. -->
-  <div hidden={session.state !== 'ready'} inert={session.state !== 'ready'}>
+  <div hidden={session.model.kind !== 'ready'} inert={session.model.kind !== 'ready'}>
     {#if router.current.name === 'settings'}
       <Settings />
     {:else if router.current.name === 'new'}

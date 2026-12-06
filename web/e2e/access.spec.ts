@@ -59,7 +59,7 @@ test('a text shared with a generated password: popover, clipboard, list, detail 
   const link = await (await created).json();
   expect(link.password).toBe('blue-otter');
   await expect(page.locator('.toast').first()).toContainText('Link and password copied');
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${link.shortUrl}\nPassword: blue-otter`);
+  expect((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n')).toBe(`${link.shortUrl}\nPassword: blue-otter`);
 
   const row = page.locator(`[data-link="${link.id}"]`);
   await expect(row.getByRole('img', { name: 'Password protected' })).toBeVisible();

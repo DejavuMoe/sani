@@ -41,7 +41,7 @@ func TestExpiryBoundsAtEveryInput(t *testing.T) {
 					t.Fatalf("invalid expiry silently accepted: %v: %s", value, r.body)
 				}
 			}
-			all, err := e.srv.store.AllLinks(context.Background())
+			all, _, err := e.srv.store.ExportLinks(context.Background())
 			if err != nil || len(all) != 2 {
 				t.Fatalf("stored rows: %d, %v", len(all), err)
 			}

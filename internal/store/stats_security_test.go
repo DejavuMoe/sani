@@ -31,7 +31,7 @@ func TestTotalsSeparateImportsOverflow(t *testing.T) {
 			t.Fatalf("totals after import %d: %d, %d, %v; want %d", i, n, clicks, err, want[i])
 		}
 	}
-	all, err := s.AllLinks(ctx)
+	all, _, err := s.ExportLinks(ctx)
 	if err != nil || len(all) != len(counts) {
 		t.Fatalf("links: %v, %v", all, err)
 	}

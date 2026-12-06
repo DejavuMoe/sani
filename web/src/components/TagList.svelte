@@ -1,9 +1,10 @@
 <script lang="ts">
+  import type { Tag } from '../lib/api';
   import { tooltip } from '../lib/tooltip';
   import { links } from '../lib/links.svelte';
   import TagBadge from './TagBadge.svelte';
   let { ids, limit = Infinity }: { ids: number[]; limit?: number } = $props();
-  const chosen = $derived(links.tags.filter(t => ids.includes(t.id)).sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)));
+  const chosen = $derived(ids.map(id => links.tagById.get(id)).filter((tag): tag is Tag => tag !== undefined));
 </script>
 
 {#if chosen.length}

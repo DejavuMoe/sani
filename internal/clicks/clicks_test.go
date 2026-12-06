@@ -39,6 +39,16 @@ func (s *sink) ApplyClicks(ctx context.Context, b *store.ClickBatch) error {
 	return nil
 }
 
+func pendingTotal(r *Recorder, id int64) int64 {
+	s := &r.shards[uint64(id)%shardCount]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p := s.links[id]; p != nil {
+		return p.total
+	}
+	return 0
+}
+
 func TestRecordAndFlush(t *testing.T) {
 	sk := &sink{}
 	r := New(sk, time.UTC)
@@ -56,14 +66,14 @@ func TestRecordAndFlush(t *testing.T) {
 	r.Record(7, "", now.Add(time.Second))
 	r.Record(9, "", now)
 
-	if p := r.Pending(7); p != 8001 {
-		t.Fatalf("Pending(7) = %d", p)
+	if p := pendingTotal(r, 7); p != 8001 {
+		t.Fatalf("pendingTotal(7) = %d", p)
 	}
 	if err := r.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if p := r.Pending(7); p != 0 {
-		t.Fatalf("Pending after flush = %d", p)
+	if p := pendingTotal(r, 7); p != 0 {
+		t.Fatalf("pendingTotal after flush = %d", p)
 	}
 	b := sk.batches[0]
 	day, _, _ := DayBounds(now, time.UTC)
@@ -90,8 +100,8 @@ func TestFailedFlushKeepsClicks(t *testing.T) {
 		t.Fatal("expected the flush to fail")
 	}
 	r.Record(1, "a.com", now)
-	if p := r.Pending(1); p != 2 {
-		t.Fatalf("Pending after failed flush = %d, want 2", p)
+	if p := pendingTotal(r, 1); p != 2 {
+		t.Fatalf("pendingTotal after failed flush = %d, want 2", p)
 	}
 	sk.fail = false
 	r.Flush(context.Background())
@@ -220,7 +230,7 @@ func TestWaitingFlushCanBeCanceled(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if n := r.Pending(1); n != 1 {
+	if n := pendingTotal(r, 1); n != 1 {
 		t.Fatalf("new pending = %d", n)
 	}
 }

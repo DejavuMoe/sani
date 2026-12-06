@@ -70,6 +70,23 @@ var blockedSchemes = map[string]struct{}{
 // Key maps a slug to its lookup key. Slugs match case-insensitively and
 // Unicode slugs match regardless of how the client composed them.
 func Key(slug string) string {
+	ascii, hasUpper := true, false
+	for i := 0; i < len(slug); i++ {
+		c := slug[i]
+		if c >= utf8.RuneSelf {
+			ascii = false
+			break
+		}
+		if 'A' <= c && c <= 'Z' {
+			hasUpper = true
+		}
+	}
+	if ascii {
+		if !hasUpper {
+			return slug
+		}
+		return asciiLower(slug)
+	}
 	if !norm.NFC.IsNormalString(slug) {
 		slug = norm.NFC.String(slug)
 	}

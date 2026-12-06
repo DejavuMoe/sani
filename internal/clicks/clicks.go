@@ -30,17 +30,21 @@ type Sink interface {
 }
 
 type pending struct {
-	counter *atomic.Int64 // keep the live total until this batch has been stored
-	total   int64
-	last    int64
-	days    map[int32]int64
-	refs    map[string]int64
+	counter   *atomic.Int64 // keep the live total until this batch has been stored
+	total     int64
+	last      int64
+	day0      int32
+	day0Count int64
+	extraDays map[int32]int64
+	direct    int64
+	refs      map[string]int64
 }
 
 type shard struct {
 	mu       sync.Mutex
 	links    map[int64]*pending
 	counters map[int64]weak.Pointer[atomic.Int64]
+	_        [40]byte // pad to 64 bytes on 64-bit to avoid false sharing across shards
 }
 
 type Recorder struct {
@@ -72,15 +76,17 @@ func (r *Recorder) Record(id int64, ref string, now time.Time) {
 	s.mu.Lock()
 	p := s.links[id]
 	if p == nil {
-		p = &pending{days: make(map[int32]int64, 1), refs: make(map[string]int64, 2)}
-		p.counter = s.counters[id].Value()
+		p = &pending{
+			counter: s.counters[id].Value(),
+			day0:    day,
+		}
 		s.links[id] = p
 	}
 	p.total++
 	if ms > p.last {
 		p.last = ms
 	}
-	p.days[day]++
+	p.addDay(day, 1)
 	p.addRef(ref, 1)
 	s.mu.Unlock()
 }
@@ -138,19 +144,6 @@ func (r *Recorder) Total(id, stored int64) int64 {
 	return stored
 }
 
-// Pending returns clicks on id that are not yet in the store. Call within
-// Snapshot when combining this with a database read.
-func (r *Recorder) Pending(id int64) int64 {
-	s := &r.shards[uint64(id)%shardCount]
-	s.mu.Lock()
-	var n int64
-	if p := s.links[id]; p != nil {
-		n = p.total
-	}
-	s.mu.Unlock()
-	return n
-}
-
 // Flush writes everything recorded so far. On failure the clicks are put
 // back and retried by the next flush.
 func (r *Recorder) Flush(ctx context.Context) error {
@@ -182,16 +175,37 @@ func (r *Recorder) Flush(ctx context.Context) error {
 		return nil
 	}
 
+	linkCount, dayCount, refCount := 0, 0, 0
+	for _, m := range taken {
+		linkCount += len(m)
+		for _, p := range m {
+			if p.day0Count > 0 {
+				dayCount++
+			}
+			dayCount += len(p.extraDays)
+			if p.direct > 0 {
+				refCount++
+			}
+			refCount += len(p.refs)
+		}
+	}
+
 	b := &store.ClickBatch{
-		Links: map[int64]store.LinkDelta{},
-		Days:  map[store.DayKey]int64{},
-		Refs:  map[store.RefKey]int64{},
+		Links: make(map[int64]store.LinkDelta, linkCount),
+		Days:  make(map[store.DayKey]int64, dayCount),
+		Refs:  make(map[store.RefKey]int64, refCount),
 	}
 	for _, m := range taken {
 		for id, p := range m {
 			b.Links[id] = store.LinkDelta{Count: p.total, Last: p.last}
-			for d, n := range p.days {
+			if p.day0Count > 0 {
+				b.Days[store.DayKey{LinkID: id, Day: p.day0}] += p.day0Count
+			}
+			for d, n := range p.extraDays {
 				b.Days[store.DayKey{LinkID: id, Day: d}] += n
+			}
+			if p.direct > 0 {
+				b.Refs[store.RefKey{LinkID: id}] += p.direct
 			}
 			for h, n := range p.refs {
 				b.Refs[store.RefKey{LinkID: id, Host: h}] += n
@@ -217,8 +231,14 @@ func (r *Recorder) restore(m map[int64]*pending) {
 		} else {
 			cur.total += p.total
 			cur.last = max(cur.last, p.last)
-			for d, n := range p.days {
-				cur.days[d] += n
+			if p.day0Count > 0 {
+				cur.addDay(p.day0, p.day0Count)
+			}
+			for d, n := range p.extraDays {
+				cur.addDay(d, n)
+			}
+			if p.direct > 0 {
+				cur.direct += p.direct
 			}
 			for h, n := range p.refs {
 				cur.addRef(h, n)
@@ -228,7 +248,27 @@ func (r *Recorder) restore(m map[int64]*pending) {
 	}
 }
 
+func (p *pending) addDay(day int32, n int64) {
+	if p.day0Count == 0 || p.day0 == day {
+		p.day0 = day
+		p.day0Count += n
+		return
+	}
+	if p.extraDays == nil {
+		p.extraDays = map[int32]int64{day: n}
+		return
+	}
+	p.extraDays[day] += n
+}
+
 func (p *pending) addRef(host string, n int64) {
+	if host == "" {
+		p.direct += n
+		return
+	}
+	if p.refs == nil {
+		p.refs = make(map[string]int64, 2)
+	}
 	if _, known := p.refs[host]; !known && len(p.refs) >= maxPendingRefs {
 		host = OtherReferrer
 	}

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { ApiError, type TagColor } from '../lib/api';
+  import { ApiError, type Tag, type TagColor } from '../lib/api';
   import { errorText, t } from '../lib/i18n.svelte';
   import { links } from '../lib/links.svelte';
   import { TAG_LIMIT, TAG_NAME_LIMIT, tagKey } from '../lib/tags';
@@ -23,7 +23,7 @@
   const full = $derived(value.length >= TAG_LIMIT);
   const options = $derived(links.tags.filter(tag => tagKey(tag.name).includes(tagKey(query))));
   const exact = $derived(links.tags.find(tag => tagKey(tag.name) === tagKey(query)));
-  const chosen = $derived(value.flatMap(id => links.tags.filter(t => t.id === id)));
+  const chosen = $derived(value.map(id => links.tagById.get(id)).filter((tag): tag is Tag => tag !== undefined));
   const close = () => pop?.hidePopover();
 
   function place() {
@@ -57,7 +57,7 @@
   $effect(() => { if (disabled) close(); });
   $effect(() => {
     if (!links.tagsLoaded || links.tagsFailed) return;
-    const kept = value.filter(id => links.tags.some(tag => tag.id === id));
+    const kept = value.filter(id => links.tagById.has(id));
     if (kept.length !== value.length) value = kept;
   });
   async function ontoggle(e: Event) {

@@ -219,7 +219,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Everyone else has to sign in with the new password.
-	keep := principalOf(r).session
+	keep := principalOf(r).SessionHash()
 	if err := s.store.ReplacePassword(r.Context(), hash, auth.HashPassword(in.Password), keep); errors.Is(err, store.ErrPasswordChanged) {
 		writeError(w, http.StatusBadRequest, "wrong_password", "current password is wrong")
 		return
@@ -232,7 +232,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) revokeOtherSessions(w http.ResponseWriter, r *http.Request) {
-	keep := principalOf(r).session
+	keep := principalOf(r).SessionHash()
 	if keep == nil {
 		keep = []byte{}
 	}

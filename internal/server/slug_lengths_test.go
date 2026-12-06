@@ -238,12 +238,12 @@ func TestIndependentSlugMigrationAndRestart(t *testing.T) {
 					t.Errorf("boot %d: lengths %v, want %v", boot, got, want)
 				}
 				for _, key := range []string{"textSlugLength", "fileSlugLength"} {
-					wantSource := "settings"
+					wantSource := SourceSettings
 					if strings.HasPrefix(tc.name, "fresh") || tc.name == "already-initialized" {
-						wantSource = "default"
+						wantSource = SourceDefault
 					}
 					if boot == 0 && (key == "textSlugLength" && opt.TextSlugLengthFromEnv || key == "fileSlugLength" && opt.FileSlugLengthFromEnv) {
-						wantSource = "env"
+						wantSource = SourceEnv
 					}
 					if cfg.sources[key] != wantSource {
 						t.Errorf("boot %d %s source %q, want %q", boot, key, cfg.sources[key], wantSource)
