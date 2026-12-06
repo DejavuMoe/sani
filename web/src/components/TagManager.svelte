@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { ApiError, type Tag, type TagColor } from '../lib/api';
   import { errorText, t } from '../lib/i18n.svelte';
   import { links } from '../lib/links.svelte';
@@ -30,7 +30,16 @@
   const duplicate = $derived(links.tags.some(tag => tag.id !== editingTag?.id && tagKey(tag.name) === tagKey(name)));
   const tooLong = $derived([...name.trim().normalize('NFC')].length > TAG_NAME_LIMIT);
   const valid = $derived(!!name.trim() && !tooLong && !duplicate && colorValid);
-  $effect(() => { if (links.managingTags) { query = ''; unused = false; void links.refreshTags(); void tick().then(() => search?.focus()); } });
+  $effect(() => {
+    if (links.managingTags) {
+      untrack(() => {
+        query = '';
+        unused = false;
+        void links.refreshTags();
+        void tick().then(() => search?.focus());
+      });
+    }
+  });
 
   async function closeChild() {
     modal = { kind: 'none' };

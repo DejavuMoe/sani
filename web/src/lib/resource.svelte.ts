@@ -1,3 +1,5 @@
+import { untrack } from 'svelte';
+
 /** Where an asynchronously loaded value stands. */
 type ResourcePhase = 'idle' | 'loading' | 'ready' | 'failed';
 
@@ -40,7 +42,7 @@ export class Resource<T> {
     fn: (signal: AbortSignal) => Promise<T>,
     isCurrent?: () => boolean,
   ): Promise<ResourceOutcome<T>> {
-    const prev = this.phase;
+    const prev = untrack(() => this.phase);
     const seq = ++this.seq;
     this.ctrl?.abort();
     const ctrl = (this.ctrl = new AbortController());
