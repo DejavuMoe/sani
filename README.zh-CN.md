@@ -47,14 +47,14 @@ docker compose up -d
 
 `ghcr.io/dejavumoe/sani` 镜像使用按 digest 固定的 `gcr.io/distroless/static-debian13:nonroot`，支持 `linux/amd64` 和 `linux/arm64`。镜像以 UID/GID `65532:65532` 运行，不含 shell 或包管理器，数据保存在 `/data` 卷中。v2.0.0 的 amd64 源码构建镜像解压后约为 32 MB（2026-11-17 实测）。部署前请确认目标版本已出现在 [Releases](https://github.com/DejavuMoe/sani/releases)。
 
-模板固定使用 `v2.0.2`，镜像标签保留 `v`，与 Git tag、Release 一致。请使用已发布的版本，升级时手动修改标签。数据默认绑定到 Compose 文件旁的 `./sani-data`，容器内路径为 `/data`。请执行上面的 `install` 命令，创建目录并设置 `65532:65532` 所有权，让容器可以写入。如果此前启动已创建了 root 所有的目录，请先[修复权限](docs/guide/deploy.md#data-permissions)。
+模板固定使用 `v2.0.3`，镜像标签保留 `v`，与 Git tag、Release 一致。请使用已发布的版本，升级时手动修改标签。数据默认绑定到 Compose 文件旁的 `./sani-data`，容器内路径为 `/data`。请执行上面的 `install` 命令，创建目录并设置 `65532:65532` 所有权，让容器可以写入。如果此前启动已创建了 root 所有的目录，请先[修复权限](docs/guide/deploy.md#data-permissions)。
 
 ### 单个二进制文件
 
 每个[版本](https://github.com/DejavuMoe/sani/releases/latest)都提供 Linux、macOS 和 Windows 的压缩包，附校验和与构建来源证明：
 
 ```sh
-curl -fsSL https://github.com/DejavuMoe/sani/releases/download/v2.0.2/sani-linux-amd64.tar.gz | tar -xz sani
+curl -fsSL https://github.com/DejavuMoe/sani/releases/download/v2.0.3/sani-linux-amd64.tar.gz | tar -xz sani
 SANI_BASE_URL=https://s.example.com ./sani
 ```
 
