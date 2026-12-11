@@ -59,7 +59,25 @@ jobs:
       - uses: ./.github/actions/setup
       # notes already requires successful CI for this exact commit.
       - run: make web dist VERSION="$GITHUB_REF_NAME"
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      # Provenance is written to the public Sigstore transparency log, which
+      # can fail for a while. Try three times, one and then three minutes apart.
+      - id: attest
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - if: steps.attest.outcome == 'failure'
+        run: sleep 60
+      - id: attest-retry
+        if: steps.attest.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - if: steps.attest-retry.outcome == 'failure'
+        run: sleep 180
+      - if: steps.attest-retry.outcome == 'failure'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -75,8 +93,8 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -106,15 +124,55 @@ jobs:
           provenance: mode=max
           sbom: true
           cache-from: type=gha,scope=sani-image
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+
+  # A job of its own, so that rerunning a failed attestation attests the image
+  # already pushed instead of building and pushing a new digest.
+  image-provenance:
+    name: Image provenance
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The same three tries as the archives.
+      - id: attest
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ needs.image.outputs.digest }}
+          push-to-registry: true
+      - if: steps.attest.outcome == 'failure'
+        run: sleep 60
+      - id: attest-retry
+        if: steps.attest.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ needs.image.outputs.digest }}
+          push-to-registry: true
+      - if: steps.attest-retry.outcome == 'failure'
+        run: sleep 180
+      - if: steps.attest-retry.outcome == 'failure'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ needs.image.outputs.digest }}
           push-to-registry: true
 
   publish:
     name: Publish
-    needs: [archives, image]
+    needs: [archives, image-provenance]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

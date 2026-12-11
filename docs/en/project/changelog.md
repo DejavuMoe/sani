@@ -2,6 +2,10 @@
 
 <p class="lead">Every release’s changes are recorded here. Versions follow <a href="./versioning">semantic versioning</a>; from v1.0.0, documented public contracts stay compatible within each major version. Breaking changes include upgrade instructions here.</p>
 
+## Unreleased
+
+- Release workflow: when writing provenance to the public Sigstore transparency log fails, the job tries again after one minute and then three, three tries in all. The image's provenance is now a job of its own, so a rerun only adds the attestation instead of building and pushing a new image.
+
 ## v2.0.3
 
 2026-12-11 · Fix the Go HTTP/2 vulnerability GO-2026-7052, and polish the admin app: a command palette, deletions that take effect at once with undo, list views kept in the address bar, more forgiving input, and finished edge states and accessibility details.
