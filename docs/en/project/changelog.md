@@ -4,10 +4,11 @@
 
 ## v2.0.3
 
-2026-12-11 · Polish the admin app: a command palette, deletions that take effect at once with undo, list views kept in the address bar, more forgiving input, and finished edge states and accessibility details.
+2026-12-11 · Fix the Go HTTP/2 vulnerability GO-2026-7052, and polish the admin app: a command palette, deletions that take effect at once with undo, list views kept in the address bar, more forgiving input, and finished edge states and accessibility details.
 
 Upgrading from v2.0.0–v2.0.2 requires no database migration. The database remains on schema 7, and the HTTP API, configuration and CLI are unchanged. Take a [complete stopped-service backup](../guide/operations#backup-files) before upgrading.
 
+- Update the Go toolchain and container builder to 1.27.5 and `golang.org/x/net` to v0.64.0 (with `golang.org/x/crypto` v0.60.0) for the HTTP/2 vulnerability GO-2026-7052, which affects the server’s HTTP/2 handling and the metadata fetcher’s HTTP/2 client.
 - Add a [command palette](../guide/usage#palette): press <kbd>Ctrl</kbd> <kbd>K</kbd> (<kbd>⌘</kbd> <kbd>K</kbd> on a Mac) or click the header button. Commands match in English or Chinese, by initials, fragments or full-width characters. Create items, change the type, sort or tag filter, start selecting, manage tags, jump to any Settings section, or switch theme and language; paste a web address to shorten it, or type a slug or title to open that item. Recent commands come first.
 - Deletions are optimistic: the item leaves the list at once and undo is offered immediately. Undo pressed before the server answers restores the item once the deletion lands. If the deletion fails, the item returns to its place and the same notification shows why. While it shows, <kbd>Ctrl</kbd> <kbd>Z</kbd> (<kbd>⌘</kbd> <kbd>Z</kbd> on a Mac) outside a text field undoes it; the notification waits while hovered, focused or in a background tab, and returns focus where it was when closed.
 - The search, type, tag and sort are kept in the address bar, so reloads, bookmarks and Back restore the view. Each history entry keeps its scroll position, so returning from Settings brings back both filters and position. Page changes slide in the direction of travel, unless reduced motion is on, and Settings sections open directly from anchors such as `#tokens`.
