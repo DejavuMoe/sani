@@ -113,11 +113,11 @@ cd web && SANI_URL=http://127.0.0.1:18080 SANI_FRESH_URL=http://127.0.0.1:8080 n
 - 构建文档站，对每一页做 axe 检查；
 - 为每个发布平台试构建镜像，启动它，等健康检查通过；
 - 构建全部二进制文件的压缩包；
-- 用 `govulncheck`、工作区 `pnpm audit --audit-level=moderate` 和受跟踪原型工具的 npm audit 检查已知漏洞。每周一还会自动运行一次，不用等到有新提交。
+- 用 `govulncheck` 和工作区 `pnpm audit --audit-level=moderate` 检查已知漏洞。每周一还会自动运行一次，不用等到有新提交。
 
 [CodeQL](https://github.com/DejavuMoe/sani/actions/workflows/codeql.yml) 在推送、拉取请求和每周定时任务中扫描 Go、JavaScript/TypeScript 与 GitHub Actions。Go 使用项目固定的工具链构建，其余语言直接分析源码。
 
-`master` 上的 CI 使用 pnpm/npm 从锁文件导出 SPDX，并向 GitHub 提交管理界面、文档站及原型工具的依赖快照，不安装这些包。快照对应原始清单路径，补齐 pnpm 双文档锁文件、`catalog:` 与静态图谱旧版本造成的遗漏。写权限仅用于默认分支的依赖提交，不向拉取请求开放；Dependabot 自动更新设置不变。
+`master` 上的 CI 使用 pnpm 从锁文件导出 SPDX，并向 GitHub 提交管理界面与文档站的依赖快照，不安装这些包。快照对应原始清单路径，补齐 pnpm 双文档锁文件、`catalog:` 与静态图谱旧版本造成的遗漏。写权限仅用于默认分支的依赖提交，不向拉取请求开放；Dependabot 自动更新设置不变。
 
 每个准备发布的候选提交都应通过以下检查。历史版本的绿灯不能替代当前提交的结果。
 
