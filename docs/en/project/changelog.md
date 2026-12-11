@@ -2,6 +2,21 @@
 
 <p class="lead">Every release’s changes are recorded here. Versions follow <a href="./versioning">semantic versioning</a>; from v1.0.0, documented public contracts stay compatible within each major version. Breaking changes include upgrade instructions here.</p>
 
+## v2.0.3
+
+2026-12-11 · Polish the admin app: a command palette, deletions that take effect at once with undo, list views kept in the address bar, more forgiving input, and finished edge states and accessibility details.
+
+Upgrading from v2.0.0–v2.0.2 requires no database migration. The database remains on schema 7, and the HTTP API, configuration and CLI are unchanged. Take a [complete stopped-service backup](../guide/operations#backup-files) before upgrading.
+
+- Add a [command palette](../guide/usage#palette): press <kbd>Ctrl</kbd> <kbd>K</kbd> (<kbd>⌘</kbd> <kbd>K</kbd> on a Mac) or click the header button. Commands match in English or Chinese, by initials, fragments or full-width characters. Create items, change the type, sort or tag filter, start selecting, manage tags, jump to any Settings section, or switch theme and language; paste a web address to shorten it, or type a slug or title to open that item. Recent commands come first.
+- Deletions are optimistic: the item leaves the list at once and undo is offered immediately. Undo pressed before the server answers restores the item once the deletion lands. If the deletion fails, the item returns to its place and the same notification shows why. While it shows, <kbd>Ctrl</kbd> <kbd>Z</kbd> (<kbd>⌘</kbd> <kbd>Z</kbd> on a Mac) outside a text field undoes it; the notification waits while hovered, focused or in a background tab, and returns focus where it was when closed.
+- The search, type, tag and sort are kept in the address bar, so reloads, bookmarks and Back restore the view. Each history entry keeps its scroll position, so returning from Settings brings back both filters and position. Page changes slide in the direction of travel, unless reduced motion is on, and Settings sections open directly from anchors such as `#tokens`.
+- Input is more forgiving: dates accept `2026/1/5` and `2026年1月5日`, times accept `930` and `9点30`, full-width digits work, and visit limits accept thousands separators. Format problems show after a pause or when leaving the field, clear as soon as the value is fixed, and show at once on Enter. Sign-in, setup and password changes warn about Caps Lock, and editing the field an error is about clears the error.
+- Hovering or focusing a row for a moment prefetches its statistics, so details open with them in place; switching the statistics range shows figures on hand at once and refreshes them in the background. Actions that finish within 150 ms no longer flash a loading state.
+- Edge states: the header shows when the browser is offline and refreshes once it reconnects; a search with no results offers to clear the filters, or to shorten the query when it is a web address; content pasted or dropped while an item is being created is queued and filled in afterwards.
+- Details: tooltips wait for hover intent and never open on touch; touch targets are at least 44 px; charts on phones no longer block vertical scrolling and give light haptic feedback between days; dialogs and the palette close only for a press that starts on the backdrop and keep the page behind them from scrolling; focus moves to the neighboring item after a deletion; statistics use tabular figures.
+- Add unit tests for command matching, filter parsing, forgiving input, the statistics cache and undo flows, and extend the accessibility audit to the command palette in both languages and themes.
+
 ## v2.0.2
 
 2026-12-06 · Consolidate backend and frontend state machines, optimize redirect and storage hot paths, add executable invariant checks, and prune unused repository assets.

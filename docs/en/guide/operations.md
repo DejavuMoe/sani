@@ -100,7 +100,7 @@ In an isolated local instance, check `/healthz`, login, URL redirects, text bodi
 
 ## Upgrading {#upgrade}
 
-**v2.0.2 retains schema 7**, with no database migration from v2.0.0–v2.0.1 or v1.0.0–v1.0.6. The container still uses UID/GID `65532:65532` and `/data`, so you can keep the existing volume permissions. Before upgrading, take a complete snapshot as described in [Backups and restores](#backup-files). Wait for the old process to exit before starting the new one so only one instance uses the data directory at a time.
+**v2.0.3 retains schema 7**, with no database migration from v2.0.0–v2.0.2 or v1.0.0–v1.0.6. The container still uses UID/GID `65532:65532` and `/data`, so you can keep the existing volume permissions. Before upgrading, take a complete snapshot as described in [Backups and restores](#backup-files). Wait for the old process to exit before starting the new one so only one instance uses the data directory at a time.
 
 **v2.0.0 no longer provides ARMv7 or FreeBSD artifacts.** Confirm that the host uses a supported 64-bit platform. Move the database, files and configuration from unsupported hosts to a supported host, or maintain and validate your own builds. Historical artifacts remain available, but no separate 1.x security-fix branch is maintained. See the [v2.0.0 migration notes](../project/changelog#v2-0-0).
 
