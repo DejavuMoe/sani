@@ -49,11 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - manifest: web/package.json
-            manager: pnpm
-          - manifest: docs/package.json
-            manager: pnpm
+        manifest: [web/package.json, docs/package.json]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,18 +58,12 @@ jobs:
         with:
           version: 2026.10.2
           install_args: node pnpm
-      # Let the package managers resolve catalogs, patches and multi-document locks.
+      # Let pnpm resolve catalogs, patches and multi-document locks.
       - name: Export locked dependencies without installing packages
         env:
           MANIFEST: ${{ matrix.manifest }}
-          MANAGER: ${{ matrix.manager }}
         run: |
-          directory="${MANIFEST%/*}"
-          if [ "$MANAGER" = pnpm ]; then
-            pnpm --filter "./$directory" sbom --sbom-format spdx --lockfile-only > "$RUNNER_TEMP/dependencies.spdx.json"
-          else
-            npm --prefix "$directory" sbom --sbom-format spdx --package-lock-only > "$RUNNER_TEMP/dependencies.spdx.json"
-          fi
+          pnpm --filter "./${MANIFEST%/*}" sbom --sbom-format spdx --lockfile-only > "$RUNNER_TEMP/dependencies.spdx.json"
           node scripts/prepare-sbom.mjs "$RUNNER_TEMP/dependencies.spdx.json"
       - uses: advanced-security/spdx-dependency-submission-action@b009efcf8b9d562a4569d2028c276522232e631f # v0.4.0
         with:
@@ -81,14 +71,6 @@ jobs:
           filePattern: dependencies.spdx.json
           manifestPath: ${{ matrix.manifest }}
           correlator: dependency-graph-${{ matrix.manifest }}
-      # Both tracked manifests keep their snapshots, using one locked export.
-      - if: matrix.manager == 'npm'
-        uses: advanced-security/spdx-dependency-submission-action@b009efcf8b9d562a4569d2028c276522232e631f # v0.4.0
-        with:
-          filePath: ${{ runner.temp }}
-          filePattern: dependencies.spdx.json
-          manifestPath: ${{ matrix.lockfile }}
-          correlator: dependency-graph-${{ matrix.lockfile }}
 
   check:
     name: Check and test

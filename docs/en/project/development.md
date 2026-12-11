@@ -113,11 +113,11 @@ Every push and pull request runs [CI](https://github.com/DejavuMoe/sani/actions/
 - a docs build, with axe over every page;
 - a build of the image for every release platform, which is then started and has to pass its health check;
 - the release archives for every platform;
-- `govulncheck`, workspace `pnpm audit --audit-level=moderate`, and npm audit for the tracked prototype tooling. It also runs every Monday, so a new advisory doesn’t wait for a commit.
+- `govulncheck` and workspace `pnpm audit --audit-level=moderate`. It also runs every Monday, so a new advisory doesn’t wait for a commit.
 
 [CodeQL](https://github.com/DejavuMoe/sani/actions/workflows/codeql.yml) scans Go, JavaScript/TypeScript and GitHub Actions on pushes, pull requests and a weekly schedule. Go is built with the pinned project toolchain; the other languages are analyzed directly from source.
 
-On `master`, CI uses pnpm/npm to export SPDX from lockfiles and submits dependency snapshots for the admin app, docs and the prototype tooling without installing those packages. Snapshots use the original manifest paths to cover pnpm's two-document lockfile, `catalog:` references and stale static graph versions. Write access is limited to dependency submission on the default branch, never pull requests. Dependabot automatic update settings remain unchanged.
+On `master`, CI uses pnpm to export SPDX from lockfiles and submits dependency snapshots for the admin app and docs without installing those packages. Snapshots use the original manifest paths to cover pnpm's two-document lockfile, `catalog:` references and stale static graph versions. Write access is limited to dependency submission on the default branch, never pull requests. Dependabot automatic update settings remain unchanged.
 
 Run the following checks for each release candidate commit. A previous release's green checks do not validate a new candidate.
 
