@@ -48,6 +48,20 @@ const screens = [
       await page.waitForSelector('.bulkbar');
     },
   },
+  ...[
+    { name: 'palette' },
+    { name: 'palette-query', query: 'example.com/docs' },
+    { name: 'palette-phone', viewport: phone, query: 'nginx' },
+  ].map(({ name, viewport, query }) => ({
+    name,
+    path: '/admin/',
+    viewport,
+    run: async (page) => {
+      await page.keyboard.press('Control+K');
+      await page.waitForSelector('dialog.palette[open]');
+      if (query) await page.locator('dialog.palette input').fill(query);
+    },
+  })),
   { name: 'settings', path: '/admin/settings' },
   { name: 'settings-narrow', path: '/admin/settings', viewport: {width:320,height:860} },
   ...[1280,390,320].flatMap(width => ['create','edit'].map(mode => ({

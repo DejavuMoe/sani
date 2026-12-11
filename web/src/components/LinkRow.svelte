@@ -3,11 +3,13 @@
 </script>
 
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { tooltip } from '../lib/tooltip';
   import type { Link } from '../lib/api';
   import { copyShare } from '../lib/access';
   import { formatCompact, formatNumber, t, type MessageKey } from '../lib/i18n.svelte';
   import { links } from '../lib/links.svelte';
+  import { prefetchStats } from '../lib/stats-cache';
   import { formatSize, mediaType } from '../lib/size';
   import { displayParts } from '../lib/url';
   import Favicon from './Favicon.svelte';
@@ -64,6 +66,18 @@
     }
   }
 
+  // A pointer or the keyboard resting on a row will likely open it next:
+  // fetch its stats during the pause, so the details open complete.
+  let intent: ReturnType<typeof setTimeout> | undefined;
+  function intend(e?: PointerEvent) {
+    clearTimeout(intent);
+    if (e?.pointerType === 'touch' || links.picking || links.expandedId === link.id) return;
+    intent = setTimeout(() => {
+      if (links.expandedId !== link.id && !links.picking) prefetchStats(link.id);
+    }, 180);
+  }
+  onDestroy(() => clearTimeout(intent));
+
   async function copy() {
     if (await copyShare(link)) {
       copied = true;
@@ -86,7 +100,7 @@
 >
   <!-- The button carries keyboard access; the whole line is a larger mouse target. -->
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="line" onclick={toggle}>
+  <div class="line" onclick={toggle} onpointerenter={intend} onpointerleave={() => clearTimeout(intent)}>
     {#if links.picking}
       <span class={['box', picked && 'on']} aria-hidden="true">
         {#if picked}<Icon name="check" size={12} stroke={2.25} />{/if}
@@ -99,7 +113,11 @@
       aria-checked={links.picking ? picked : undefined}
       aria-expanded={links.picking ? undefined : expanded}
       aria-controls={links.picking ? undefined : `detail-${link.id}`}
-      onfocus={() => (links.selectedId = link.id)}
+      onfocus={() => {
+        links.selectedId = link.id;
+        intend();
+      }}
+      onblur={() => clearTimeout(intent)}
     >
       <span class="slug">
         <span class={['slash', shared && 'shared']}>{shared ? '/p/' : '/'}</span>{link.slug}
@@ -143,7 +161,7 @@
     </span>
     <span class="clicks" use:tooltip={formatNumber(link.clicks)}>{formatCompact(link.clicks)}</span>
     <button
-      class={['copy', copied && 'done']}
+      class={['copy', 'hit', copied && 'done']}
       aria-label={t(link.password ? 'access.copyBoth' : 'list.copyShort')}
       use:tooltip={t(link.password ? 'access.copyBoth' : 'list.copyShort')}
       onclick={(e) => {

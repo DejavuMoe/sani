@@ -44,6 +44,18 @@
     else files?.focus();
   }
 
+  /** Switch to a kind and start on it; for files, open the chooser. */
+  export async function open(kind: LinkKind) {
+    await show(kind);
+    if (kind === 'file') files?.choose();
+    else focus();
+  }
+
+  export async function shorten(url: string) {
+    await show('url');
+    await composer?.shorten(url);
+  }
+
   function onkeydown(e: KeyboardEvent) {
     const i = modes.findIndex((m) => m.kind === mode);
     let next = -1;

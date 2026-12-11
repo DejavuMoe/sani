@@ -3,8 +3,19 @@
   import { fade, fly } from 'svelte/transition';
   import { prefersReducedMotion } from 'svelte/motion';
   import { t } from '../lib/i18n.svelte';
+  import { isMac, mod } from '../lib/keys';
   import { toasts } from '../lib/toast.svelte';
   import Icon from './Icon.svelte';
+
+  /** Where focus was before it entered a toast, to hand it back on close. */
+  const returnTo = new Map<number, HTMLElement>();
+
+  function close(id: number, el: HTMLElement) {
+    const back = el.contains(document.activeElement) ? returnTo.get(id) : undefined;
+    returnTo.delete(id);
+    toasts.dismiss(id);
+    if (back?.isConnected) back.focus({ preventScroll: true });
+  }
 </script>
 
 <div class="toaster" role="status" aria-live="polite">
@@ -17,6 +28,14 @@
       out:fade={{ duration: prefersReducedMotion.current ? 0 : 140 }}
       onpointerenter={() => toasts.pause(toast.id)}
       onpointerleave={() => toasts.resume(toast.id)}
+      onfocusin={(e) => {
+        const from = e.relatedTarget as HTMLElement | null;
+        if (from && !e.currentTarget.contains(from) && !returnTo.has(toast.id)) returnTo.set(toast.id, from);
+        toasts.pause(toast.id, 'focus');
+      }}
+      onfocusout={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) toasts.resume(toast.id, 'focus');
+      }}
     >
       {#if toast.tone === 'success'}
         <Icon name="check" class="tone" stroke={2} />
@@ -30,14 +49,16 @@
       {#if toast.action}
         {@const action = toast.action}
         <button
-          class="action"
-          onclick={() => {
-            toasts.dismiss(toast.id);
+          class="action hit"
+          aria-keyshortcuts={action.undo ? (isMac ? 'Meta+Z' : 'Control+Z') : undefined}
+          onclick={(e) => {
+            close(toast.id, e.currentTarget.parentElement!);
             action.run();
-          }}>{action.label}</button
+          }}
+          >{action.label}{#if action.undo}<kbd class="undo-key" aria-hidden="true">{mod} Z</kbd>{/if}</button
         >
       {/if}
-      <button class="dismiss" aria-label={t('act.close')} onclick={() => toasts.dismiss(toast.id)}>
+      <button class="dismiss hit" aria-label={t('act.close')} onclick={(e) => close(toast.id, e.currentTarget.parentElement!)}>
         <Icon name="x" size={14} />
       </button>
     </div>
@@ -123,6 +144,22 @@
 
   .action:hover {
     background: rgb(255 255 255 / 0.18);
+  }
+
+  .undo-key {
+    height: 18px;
+    margin-left: 8px;
+    padding: 0 5px;
+    --hbt: transparent; --hbr: transparent; --hbb: transparent; --hbl: transparent;
+    background: rgb(255 255 255 / 0.12);
+    color: var(--on-toast);
+    font-size: 11px;
+  }
+
+  @media (hover: none) {
+    .undo-key {
+      display: none;
+    }
   }
 
   .dismiss {

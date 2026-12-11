@@ -240,4 +240,18 @@ describe('AuthForm machine', () => {
 
     form.destroy();
   });
+
+  it('drops an error once its field is edited, but not a rate limit', () => {
+    const form = new AuthForm<'password' | 'confirm' | 'other'>();
+    form.fail('confirm', 'mismatch');
+    form.edited('password');
+    expect(form.error).toEqual({ field: 'confirm', text: 'mismatch' });
+    form.edited('confirm', 'other');
+    expect(form.state).toEqual({ kind: 'idle' });
+
+    form.rateLimit(2);
+    form.edited('password', 'confirm', 'other');
+    expect(form.locked).toBe(true);
+    form.destroy();
+  });
 });

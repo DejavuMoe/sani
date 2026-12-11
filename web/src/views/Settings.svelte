@@ -19,6 +19,8 @@
   import { prefs, type ThemePref } from '../lib/prefs.svelte';
   import { router } from '../lib/router.svelte';
   import { session } from '../lib/session.svelte';
+  import { settled } from '../lib/settled.svelte';
+  import { capsLock } from '../lib/caps-lock';
   import { toasts } from '../lib/toast.svelte';
 
   type AsyncActionState =
@@ -78,25 +80,41 @@
   const defaultsError = $derived(defaultsState.kind === 'error' ? defaultsState.message : '');
   const defaultsSaved = $derived(defaultsState.kind === 'saved');
   const locked = (key: keyof Config['configSources']) => config?.configSources[key] === 'env';
-  const validInteger = (value: string, min: number, max: number) => /^\d+$/.test(value) && +value >= min && +value <= max;
+  /** Digits typed full-width or with stray spaces still count. */
+  const num = (value: string) => Number(value.normalize('NFKC').trim());
+  const validInteger = (value: string, min: number, max: number) =>
+    /^\d+$/.test(value.normalize('NFKC').trim()) && num(value) >= min && num(value) <= max;
   const maxFileValid = $derived(locked('maxFileSize') || validInteger(maxFileMB, 1, 4096));
   const defaultsValid = $derived(lengthFields.every(([key]) => locked(key) || validInteger(lengths[key], 3, 32)) && maxFileValid);
   const defaultsPatch = $derived.by(() => {
     const values: Parameters<typeof api.setConfig>[0] = {};
     for (const [key] of lengthFields) {
-      if (!locked(key) && +lengths[key] !== config?.[key]) values[key] = +lengths[key];
+      if (!locked(key) && num(lengths[key]) !== config?.[key]) values[key] = num(lengths[key]);
     }
     if (!locked('excludeConfusable') && excludeConfusable !== config?.excludeConfusable) values.excludeConfusable = excludeConfusable;
-    if (!locked('maxFileSize') && +maxFileMB * 1_000_000 !== config?.maxFileSize) values.maxFileSize = +maxFileMB * 1_000_000;
+    if (!locked('maxFileSize') && num(maxFileMB) * 1_000_000 !== config?.maxFileSize) values.maxFileSize = num(maxFileMB) * 1_000_000;
     return values;
   });
   const defaultsChanged = $derived(Object.keys(defaultsPatch).length > 0);
-  const shortShare = $derived(lengthFields.some(([key]) => key !== 'slugLength' && validInteger(lengths[key], 3, 32) && +lengths[key] < 10));
+  const shortShare = $derived(lengthFields.some(([key]) => key !== 'slugLength' && validInteger(lengths[key], 3, 32) && num(lengths[key]) < 10));
+  // Messages wait for a pause in typing; Save is disabled at once.
+  const lengthProblem = {
+    slugLength: settled(() => lengths.slugLength, (v) => !locked('slugLength') && !validInteger(v, 3, 32)),
+    textSlugLength: settled(() => lengths.textSlugLength, (v) => !locked('textSlugLength') && !validInteger(v, 3, 32)),
+    fileSlugLength: settled(() => lengths.fileSlugLength, (v) => !locked('fileSlugLength') && !validInteger(v, 3, 32)),
+  };
+  const maxFileProblem = settled(() => maxFileMB, (v) => !locked('maxFileSize') && !validInteger(v, 1, 4096));
   function editDefaults() {
     defaultsState = { kind: 'idle' };
   }
   async function saveDefaults(e: SubmitEvent) {
-    e.preventDefault(); if (defaultsBusy || !defaultsValid || !defaultsChanged) return;
+    e.preventDefault();
+    if (!defaultsValid) {
+      // Enter in a field asks to save: name what stops it now, not after a pause.
+      for (const problem of Object.values(lengthProblem)) problem.flush();
+      maxFileProblem.flush();
+    }
+    if (defaultsBusy || !defaultsValid || !defaultsChanged) return;
     defaultsState = { kind: 'busy' };
     try {
       session.config = await api.setConfig(defaultsPatch);
@@ -124,6 +142,8 @@
   }
   onMount(() => {
     void loadTokens();
+    // Opened at a section (#tokens): show it once the page exists.
+    if (location.hash) router.reveal(false);
     return () => clearTimeout(confirmTimer);
   });
 
@@ -212,6 +232,12 @@
   const pwBusy = $derived(pwState.kind === 'busy');
   const pwError = $derived(pwState.kind === 'error' ? pwState.message : '');
 
+  let caps = $state(false);
+  /** A failed change no longer describes what is typed now. */
+  function editPassword() {
+    if (pwState.kind === 'error') pwState = { kind: 'idle' };
+  }
+
   async function changePassword(e: SubmitEvent) {
     e.preventDefault();
     if ([...next].length < 8) { pwState = { kind: 'error', message: t('err.password_short') }; return; }
@@ -238,11 +264,11 @@
 
 <AppHeader />
 <main class="page">
-  <a class="back" href="/admin/" onclick={router.link}><Icon name="arrowLeft" size={14} />{t('act.back')}</a>
+  <a class="back" href="/admin/" onclick={router.back}><Icon name="arrowLeft" size={14} />{t('act.back')}</a>
   <h1>{t('settings.title')}</h1>
 
-  <section>
-    <header><h2>{t('settings.appearance')}</h2></header>
+  <section id="appearance">
+    <header><h2 tabindex="-1">{t('settings.appearance')}</h2></header>
     <div class="body">
       <div class="row">
         <span class="k">{t('settings.theme')}</span>
@@ -272,9 +298,9 @@
     </div>
   </section>
 
-  <section>
+  <section id="domain">
     <header>
-      <h2>{t('settings.domain')}</h2>
+      <h2 tabindex="-1">{t('settings.domain')}</h2>
     </header>
     <div class="body">
       {#if config?.baseUrlSource === 'env'}
@@ -302,24 +328,25 @@
     </div>
   </section>
 
-  <section>
-    <header><h2>{t('settings.defaults')}</h2></header>
+  <section id="defaults">
+    <header><h2 tabindex="-1">{t('settings.defaults')}</h2></header>
     <form novalidate class="body defaults-form creation-form" onsubmit={saveDefaults} oninput={editDefaults} aria-busy={defaultsBusy}>
       <fieldset class="lengths" disabled={defaultsBusy}>
         <legend>{t('settings.slugLength')}</legend>
         <p class="hint length-help">{t('settings.slugLengthHint')}</p>
         {#each lengthFields as [key, label, fallback, prefix] (key)}
           {@const valid = validInteger(lengths[key], 3, 32)}
+          {@const problem = lengthProblem[key]}
           <div class="length-row">
             <div class="length-label">
               <label id={'default-' + key + '-label'} for={'default-' + key}>{t(label)}</label>
               <p class="hint" id={'default-' + key + '-default'}>{t('settings.lengthDefault', { n: fallback })}{#if locked(key)}<span class="env-lock"><Icon name="lock" size={12} />{t('settings.envLocked')}</span>{/if}</p>
             </div>
-            <UnitInput id={'default-' + key} aria-labelledby={'default-' + key + '-label'} unit={t('settings.lengthUnit')} bind:value={lengths[key]} disabled={locked(key)} aria-invalid={!valid} aria-describedby={'default-' + key + '-default default-' + key + '-help'} />
+            <UnitInput id={'default-' + key} aria-labelledby={'default-' + key + '-label'} unit={t('settings.lengthUnit')} bind:value={lengths[key]} disabled={locked(key)} aria-invalid={problem.current} onblur={() => problem.flush()} aria-describedby={'default-' + key + '-default default-' + key + '-help'} />
             <div id={'default-' + key + '-help'} class="length-example">
               {#if valid}
-                <span>{t('settings.slugExample')}</span><code>/{prefix}{(key === 'slugLength' && !excludeConfusable ? 'k0mi9p1o2r6h8q3t' : 'k7mx9p4w2r6h8q3t').repeat(2).slice(0, +lengths[key])}</code>
-              {:else}
+                <span>{t('settings.slugExample')}</span><code>/{prefix}{(key === 'slugLength' && !excludeConfusable ? 'k0mi9p1o2r6h8q3t' : 'k7mx9p4w2r6h8q3t').repeat(2).slice(0, num(lengths[key]))}</code>
+              {:else if problem.current}
                 <span class="error-text" role="alert">{t('settings.lengthInvalid')}</span>
               {/if}
             </div>
@@ -328,8 +355,8 @@
       </fieldset>
       {#if shortShare}<p class="hint short-help">{t('settings.shortShareHint')}</p>{/if}
       <div class="setting"><div><label for="default-exclude">{t('settings.exclude')}</label><p class="hint">{t('settings.excludeHint')}</p>{#if locked('excludeConfusable')}<p class="hint env-lock"><Icon name="lock" size={12} />{t('settings.envLocked')}</p>{/if}</div><Switch id="default-exclude" label={t('settings.exclude')} checked={excludeConfusable} onchange={v => { excludeConfusable = v; editDefaults(); }} disabled={locked('excludeConfusable') || defaultsBusy} /></div>
-      <div class="setting"><div><label id="default-max-file-label" for="default-max-file">{t('settings.maxFile')}</label><p class="hint" id="default-max-file-help">{t('settings.maxFileHint')}{#if locked('maxFileSize')}<span class="env-lock"><Icon name="lock" size={12} />{t('settings.envLocked')}</span>{/if}</p></div><UnitInput id="default-max-file" aria-labelledby="default-max-file-label" unit="MB" bind:value={maxFileMB} disabled={locked('maxFileSize') || defaultsBusy} aria-invalid={!maxFileValid} aria-describedby={maxFileValid ? 'default-max-file-help' : 'default-max-file-help default-max-file-error'} /></div>
-      {#if !maxFileValid}<p id="default-max-file-error" class="error-text" role="alert">{t('settings.maxFileInvalid')}</p>{/if}
+      <div class="setting"><div><label id="default-max-file-label" for="default-max-file">{t('settings.maxFile')}</label><p class="hint" id="default-max-file-help">{t('settings.maxFileHint')}{#if locked('maxFileSize')}<span class="env-lock"><Icon name="lock" size={12} />{t('settings.envLocked')}</span>{/if}</p></div><UnitInput id="default-max-file" aria-labelledby="default-max-file-label" unit="MB" bind:value={maxFileMB} disabled={locked('maxFileSize') || defaultsBusy} aria-invalid={maxFileProblem.current} onblur={() => maxFileProblem.flush()} aria-describedby={maxFileProblem.current ? 'default-max-file-help default-max-file-error' : 'default-max-file-help'} /></div>
+      {#if maxFileProblem.current}<p id="default-max-file-error" class="error-text" role="alert">{t('settings.maxFileInvalid')}</p>{/if}
       <div class="settings-save">
         <Button type="submit" loading={defaultsBusy} disabled={!defaultsValid || !defaultsChanged}>{t(defaultsError ? 'settings.retrySave' : 'act.save')}</Button>
         {#if defaultsError}<span class="error-text save-error" role="alert">{t('settings.defaultsSaveFailed')} {defaultsError}</span>{/if}
@@ -337,14 +364,14 @@
       </div>
     </form>
   </section>
-  <section>
-    <header><h2>{t('settings.metadata')}</h2></header>
+  <section id="metadata">
+    <header><h2 tabindex="-1">{t('settings.metadata')}</h2></header>
     <MetadataSettings />
   </section>
 
-  <section>
+  <section id="tokens">
     <header>
-      <h2>{t('settings.tokens')}</h2>
+      <h2 tabindex="-1">{t('settings.tokens')}</h2>
       <p>{t('settings.tokensHint')}</p>
     </header>
     <div class="body">
@@ -406,8 +433,8 @@
     </div>
   </section>
 
-  <section>
-    <header><h2>{t('settings.tools')}</h2></header>
+  <section id="tools">
+    <header><h2 tabindex="-1">{t('settings.tools')}</h2></header>
     <div class="body">
       <div class="tool">
         <div>
@@ -435,8 +462,8 @@
     </div>
   </section>
 
-  <section>
-    <header><h2>{t('settings.data')}</h2></header>
+  <section id="data">
+    <header><h2 tabindex="-1">{t('settings.data')}</h2></header>
     <div class="body">
       <div class="tool">
         <div>
@@ -503,8 +530,8 @@
     </div>
   </section>
 
-  <section>
-    <header><h2>{t('settings.account')}</h2></header>
+  <section id="account">
+    <header><h2 tabindex="-1">{t('settings.account')}</h2></header>
     <div class="body">
       {#if config?.passwordFromEnv}
         <p class="text">{t('settings.passwordEnv')}</p>
@@ -515,13 +542,14 @@
           <div class="pw-grid">
             <label>
               <span class="label">{t('settings.passwordCurrent')}</span>
-              <input class="field" type="password" autocomplete="current-password" bind:value={current} />
+              <input class="field" type="password" autocomplete="current-password" bind:value={current} use:capsLock={(on) => (caps = on)} oninput={editPassword} aria-describedby={caps ? 'password-caps' : undefined} />
             </label>
             <label>
               <span class="label">{t('settings.passwordNew')}</span>
-              <input class="field" type="password" autocomplete="new-password" bind:value={next} />
+              <input class="field" type="password" autocomplete="new-password" bind:value={next} use:capsLock={(on) => (caps = on)} oninput={editPassword} aria-describedby={caps ? 'password-caps' : undefined} />
             </label>
           </div>
+          {#if caps}<p class="caps-lock" id="password-caps" role="status"><Icon name="alert" size={14} />{t('auth.capsLock')}</p>{/if}
           {#if pwError}<p class="error-text">{pwError}</p>{/if}
           <div class="actions">
             <Button type="submit" loading={pwBusy} disabled={!current || !next}>{t('settings.passwordChange')}</Button>
@@ -535,8 +563,8 @@
     </div>
   </section>
 
-  <section>
-    <header><h2>{t('settings.about')}</h2></header>
+  <section id="about">
+    <header><h2 tabindex="-1">{t('settings.about')}</h2></header>
     <div class="body">
       <dl class="about">
         <div><dt>{t('settings.version')}</dt><dd class="mono">
@@ -592,11 +620,17 @@
     gap: 28px;
     padding: 24px 0;
     border-top: 0; --hbt: var(--line);
+    /* A jump to #section clears the sticky header. */
+    scroll-margin-top: 56px;
   }
 
   section header h2 {
     font-size: 13px;
     font-weight: 600;
+  }
+
+  section header h2:focus {
+    outline: none;
   }
 
   section header p {

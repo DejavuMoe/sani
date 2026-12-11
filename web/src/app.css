@@ -342,6 +342,17 @@ textarea.field {
   line-height: 1.5;
 }
 
+/* Caps Lock while typing a password: a likely reason before it is rejected. */
+.caps-lock {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 kbd {
   display: inline-grid;
   place-items: center;
@@ -372,8 +383,8 @@ kbd {
     --control-option: 44px;
   }
 
-  .btn, .seg > button, .tag-filter, .tag-add, .tag-done, .opt, .dialog-close { position: relative; }
-  .btn::after, .seg > button::after, .tag-filter::after, .tag-add::after, .tag-done::after, .opt::after, .dialog-close::after {
+  .btn, .seg > button, .tag-filter, .tag-add, .tag-done, .opt, .dialog-close, .hit { position: relative; }
+  .btn::after, .seg > button::after, .tag-filter::after, .tag-add::after, .tag-done::after, .opt::after, .dialog-close::after, .hit::after {
     content: ''; position: absolute; left: 50%; top: 50%;
     width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
   }
@@ -390,6 +401,42 @@ kbd {
     scroll-behavior: auto !important;
   }
 }
+
+/* A modal keeps the page behind it still: no scrolling, no scroll chaining. */
+html:has(dialog:modal) {
+  overflow: hidden;
+}
+
+dialog {
+  overscroll-behavior: contain;
+}
+
+/* Headings break into even lines; paragraphs avoid a lone last word. */
+h1, h2, h3 {
+  text-wrap: balance;
+}
+
+p, .hint, .error-text {
+  text-wrap: pretty;
+}
+
+/* Page changes slide a short way in the direction of travel; the header,
+ * named in AppHeader, stays put. Reduced motion skips the transition. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--normal);
+  animation-timing-function: var(--ease);
+}
+
+:root[data-nav='forward']::view-transition-old(root) { animation-name: page-out-start; }
+:root[data-nav='forward']::view-transition-new(root) { animation-name: page-in-end; }
+:root[data-nav='back']::view-transition-old(root) { animation-name: page-out-end; }
+:root[data-nav='back']::view-transition-new(root) { animation-name: page-in-start; }
+
+@keyframes page-out-start { to { opacity: 0; transform: translateX(-24px); } }
+@keyframes page-in-end { from { opacity: 0; transform: translateX(24px); } }
+@keyframes page-out-end { to { opacity: 0; transform: translateX(24px); } }
+@keyframes page-in-start { from { opacity: 0; transform: translateX(-24px); } }
 
 /* Theme changes swap every color at once rather than animating them. */
 .theme-switching *,

@@ -42,6 +42,8 @@ Expiry, visit limit and access password sit below the input, next to the submit 
 
 Custom expiry opens in a popover: pick a day or type the date, and type the time or choose hours and minutes from the clock button beside it (arrow keys, Home and End navigate within columns, <kbd>Tab</kbd> moves directly to “Done”, and <kbd>Shift</kbd>+<kbd>Tab</kbd> returns). The popover stays within short viewports. Nothing changes until you choose “Apply date and time”; clicking “Cancel”, pressing <kbd>Esc</kbd> or clicking outside keeps the previous setting. The time uses the device time zone and rejects invalid or past times.
 
+Typed values are read generously: dates as `2026/1/5`, `2026.1.5`, `2026年1月5日` or `20260105`, times as `9:30`, `9.30`, `930` or `21点`, with full-width digits too, and the fields tidy them to the standard form when you leave them. Visit limits accept thousands separators such as `1,000`. A format problem never interrupts typing: it shows after a short pause or when you leave the field, and clears the moment the value is fixed. Slug format hints work the same way, though an invalid slug can never be submitted.
+
 The Shorten and Share buttons show their Enter shortcut as a key badge (hidden on touch and narrow screens). The link and share composers share identical field heights, focus and invalid rings, and button insets; long placeholders truncate cleanly with an ellipsis on narrow viewports. Tooltips also work on keyboard focus and close on <kbd>Esc</kbd> or when another popover opens.
 
 ## Grouping with tags {#tags}
@@ -63,7 +65,7 @@ Leaving an item editor with unsaved changes (such as pressing <kbd>Esc</kbd> or 
 - **Edit.** Select a link and press <kbd>E</kbd> (or open details and choose “Edit”) to change its destination, slug, title, tags or options. Press <kbd>Ctrl</kbd> <kbd>Enter</kbd> (<kbd>⌘</kbd> <kbd>Enter</kbd> on a Mac) or click “Save” to commit changes. Clicking “Cancel” discards edits immediately and exits; pressing <kbd>Esc</kbd> prompts before leaving if there are unsaved changes. The next request reaching Sani uses the updated settings; browsers may keep using a cached permanent redirect.
 - **Renaming a slug.** The old slug stops working as soon as you save.
 - **Changing the destination.** If the title was fetched automatically, the new destination’s title is fetched.
-- **Delete.** Press <kbd>Del</kbd> (<kbd>⌘</kbd> <kbd>⌫</kbd> on a Mac). There’s no confirmation dialog; the notification offers undo instead. Background maintenance purges records and statistics deleted more than an hour ago, then reclaims files asynchronously. Reusing a slug removes the old record early. See [share cleanup](./operations#share-cleanup).
+- **Delete.** Press <kbd>Del</kbd> (<kbd>⌘</kbd> <kbd>⌫</kbd> on a Mac). There’s no confirmation dialog: the item leaves the list at once and the notification offers undo instead. While it shows, <kbd>Ctrl</kbd> <kbd>Z</kbd> (<kbd>⌘</kbd> <kbd>Z</kbd> on a Mac) outside a text field undoes it too. The notification waits while the pointer or keyboard focus is on it, or while the tab is in the background. If the deletion fails (the network drops, say), the item returns to its place and the same notification shows why. Background maintenance purges records and statistics deleted more than an hour ago, then reclaims files asynchronously. Reusing a slug removes the old record early. See [share cleanup](./operations#share-cleanup).
 - **Reusing a slug.** A deleted link’s slug is free for a new link right away. Once a new link takes it, the old one can no longer be restored.
 
 ## Several links at once {#bulk}
@@ -99,6 +101,21 @@ Search matches slugs, titles, destinations, file names and the first line of tex
 
 The list sorts by “Newest”, “Most visits” or “Last visited”.
 
+The search, type, tag and sort are kept in the address bar (for example `/admin/?q=docs&kind=text&sort=clicks`), so a reload, a bookmark, a link sent to another admin or the browser’s Back button brings back the same view; returning from Settings also restores the scroll position. When a search finds nothing, one click clears the search or the type, and a search that is itself a web address can be shortened directly.
+
+## Command palette {#palette}
+
+Press <kbd>Ctrl</kbd> <kbd>K</kbd> (<kbd>⌘</kbd> <kbd>K</kbd> on a Mac), or click the command button in the header, to open the command palette. Commands match in English or Chinese, by initials or fragments (`dk` or “dark” both find “Theme: Dark”):
+
+- **Create**: a new short link, text or file share;
+- **List**: change the type, sort or tag filter, clear filters, start selecting, manage tags;
+- **Go to**: the list, Settings, or a section of Settings such as “API tokens”;
+- **Preferences**: theme and interface language, with the current choice checked;
+- **Items**: type part of a slug, title or address to open a loaded item;
+- **Your input**: paste a web address to shorten it, or search the list for any other text.
+
+Use <kbd>↑</kbd> <kbd>↓</kbd> to choose, <kbd>Enter</kbd> to run and <kbd>Esc</kbd> to close. Recently run commands come first, and commands with their own shortcut show it on the right.
+
 ## Link details
 
 Click a row, or select it and press <kbd>Enter</kbd>, to open its details:
@@ -115,6 +132,7 @@ Press <kbd>?</kbd> in the admin app to see them any time.
 
 | Keys | Action |
 |---|---|
+| <kbd>Ctrl</kbd> <kbd>K</kbd> / <kbd>⌘</kbd> <kbd>K</kbd> | Open the [command palette](#palette) |
 | <kbd>N</kbd> | Focus the current creation form |
 | <kbd>Ctrl</kbd> <kbd>V</kbd> / <kbd>⌘</kbd> <kbd>V</kbd> | Paste a link, text or file anywhere |
 | <kbd>/</kbd> | Search |
@@ -124,6 +142,7 @@ Press <kbd>?</kbd> in the admin app to see them any time.
 | <kbd>E</kbd> | Edit the selected item |
 | <kbd>Ctrl</kbd> <kbd>Enter</kbd> / <kbd>⌘</kbd> <kbd>Enter</kbd> | Save changes or submit creation |
 | <kbd>Del</kbd> / <kbd>⌘</kbd> <kbd>⌫</kbd> | Delete, with undo; with links checked, deletes all of them |
+| <kbd>Ctrl</kbd> <kbd>Z</kbd> / <kbd>⌘</kbd> <kbd>Z</kbd> | Undo the last deletion while its notification shows (text fields keep their own undo) |
 | <kbd>X</kbd> | Check or uncheck, for [bulk actions](#bulk) |
 | <kbd>Esc</kbd> | Close details, leave selection mode or clear search (prompts if an editor has unsaved changes) |
 | <kbd>?</kbd> | Show shortcuts |

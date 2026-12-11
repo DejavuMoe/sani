@@ -11,7 +11,7 @@ import { data as status } from '../../.vitepress/data/status.data'
 | Area | Status | Covers |
 |---|---|---|
 | Redirects and statistics | <span class="sn-status done">Done</span> | In-memory cache, click aggregation, crawler and preview filtering, expiry, visit limits |
-| Admin app | <span class="sn-status done">Done</span> | English and Chinese, light and dark, keyboard control, bulk actions, QR codes, bookmarklet, phone share menu |
+| Admin app | <span class="sn-status done">Done</span> | English and Chinese, light and dark, keyboard control and a command palette, bulk actions, QR codes, bookmarklet, phone share menu |
 | Tags | <span class="sn-status done">Done</span> | Colored tags for links, texts and files; assign during creation or editing, filter by tag or Untagged, and transfer through JSON/CSV, since v0.5.0 |
 | Texts and files | <span class="sn-status done">Done</span> | Plain text and code at `/p/`, file uploads served from a domain of their own, since v0.3.0 |
 | Access passwords | <span class="sn-status done">Done</span> | Password protection for links, texts and files, visitor verification, failure rate limits and password import/export, since v1.0.0 |

@@ -7,7 +7,7 @@
   import { mod, modEnter } from '../lib/keys';
   import { links } from '../lib/links.svelte';
   import { generatePassword, validPassword } from '../lib/access';
-  import { validMaxClicks } from '../lib/max-clicks';
+  import { normalizeCount, validMaxClicks } from '../lib/max-clicks';
   import { Resource } from '../lib/resource.svelte';
   import { session } from '../lib/session.svelte';
   import { toasts } from '../lib/toast.svelte';
@@ -45,7 +45,31 @@
   let slugStatus = $state<SlugStatus>('idle');
   let saving = $state(false);
   let tagBusy = $state(false);
-  let errors = $state<{ url?: string; text?: string; slug?: string; maxClicks?: string; password?: string; other?: string }>({});
+  type Field = 'url' | 'text' | 'slug' | 'maxClicks' | 'password';
+  let errors = $state<{ [F in Field | 'other']?: string }>({});
+  const fieldId: Record<Field, string> = { url: 'edit-url', text: 'edit-text', slug: 'edit-slug', maxClicks: 'edit-limit', password: 'edit-password' };
+  const fieldValue: Record<Field, () => string> = {
+    url: () => form.url,
+    text: () => form.text,
+    slug: () => form.slug,
+    maxClicks: () => form.maxClicks,
+    password: () => form.password,
+  };
+  // A message about a field goes as soon as that field is edited.
+  for (const field of Object.keys(fieldValue) as Field[]) {
+    $effect(() => {
+      fieldValue[field]();
+      untrack(() => {
+        if (errors[field]) errors = { ...errors, [field]: undefined };
+      });
+    });
+  }
+
+  /** Show a problem and put the cursor where it can be fixed. */
+  function problem(field: Field | 'other', message: string) {
+    errors = { [field]: message };
+    if (field !== 'other') void tick().then(() => document.getElementById(`${fieldId[field]}-${link.id}`)?.focus());
+  }
   let urlField = $state<HTMLTextAreaElement>();
   /** A text's body as saved; it can't be edited before it arrives. */
   const textResource = new Resource<string>();
@@ -63,7 +87,7 @@
     if (form.slug.trim() !== start.slug) p.slug = form.slug.trim();
     if (form.title.trim() !== start.title) p.title = form.title.trim();
     if (!sameExpiry(form.expiry, start.expiry)) p.expiresAt = toISO(form.expiry);
-    const limit = form.maxClicks.trim();
+    const limit = normalizeCount(form.maxClicks);
     if (limit !== start.maxClicks) p.maxClicks = limit ? Number(limit) : null;
     if (form.password.trim() !== start.password) p.password = form.password.trim();
     if (isURL && form.redirect !== start.redirect) p.redirect = form.redirect;
@@ -139,12 +163,12 @@
   async function save(): Promise<boolean> {
     if (saving || tagBusy || !loaded) return false;
     errors = {};
-    if (isURL && !form.url.trim()) { errors = { url: t('err.url_required') }; return false; }
-    if (isText && loaded && !form.text.trim()) { errors = { text: t('err.text_required') }; return false; }
-    if (!form.slug.trim()) { errors = { slug: t('err.slug_invalid') }; return false; }
-    if (blocking.includes(slugStatus)) { errors = { slug: t(`slug.${slugStatus}` as 'slug.taken') }; return false; }
-    if (form.maxClicks.trim() !== start.maxClicks && !validMaxClicks(form.maxClicks)) { errors = { maxClicks: t('err.max_clicks_invalid') }; return false; }
-    if (!validPassword(form.password)) { errors = { password: t('err.password_invalid') }; return false; }
+    if (isURL && !form.url.trim()) { problem('url', t('err.url_required')); return false; }
+    if (isText && loaded && !form.text.trim()) { problem('text', t('err.text_required')); return false; }
+    if (!form.slug.trim()) { problem('slug', t('err.slug_invalid')); return false; }
+    if (blocking.includes(slugStatus)) { problem('slug', t(`slug.${slugStatus}` as 'slug.taken')); return false; }
+    if (normalizeCount(form.maxClicks) !== start.maxClicks && !validMaxClicks(form.maxClicks)) { problem('maxClicks', t('err.max_clicks_invalid')); return false; }
+    if (!validPassword(form.password)) { problem('password', t('err.password_invalid')); return false; }
     const p = patch();
     if (!Object.keys(p).length) { editor.unregister(guardToken); links.editingId = null; return true; }
     saving = true;
@@ -157,12 +181,12 @@
     } catch (e) {
       const code = e instanceof ApiError ? e.code : 'unknown';
       const text = errorText(code);
-      if (code.startsWith('url_')) errors = { url: text };
-      else if (code.startsWith('text_')) errors = { text };
-      else if (code.startsWith('slug_')) errors = { slug: text };
-      else if (code === 'max_clicks_invalid') errors = { maxClicks: text };
-      else if (code === 'password_invalid') errors = { password: text };
-      else errors = { other: text };
+      if (code.startsWith('url_')) problem('url', text);
+      else if (code.startsWith('text_')) problem('text', text);
+      else if (code.startsWith('slug_')) problem('slug', text);
+      else if (code === 'max_clicks_invalid') problem('maxClicks', text);
+      else if (code === 'password_invalid') problem('password', text);
+      else problem('other', text);
       return false;
     } finally {
       saving = false;
@@ -205,8 +229,9 @@
         spellcheck="false"
         autocapitalize="off"
         aria-invalid={!!errors.url || undefined}
+        aria-describedby={errors.url ? `edit-url-${link.id}-error` : undefined}
       ></textarea>
-      {#if errors.url}<p class="error-text">{errors.url}</p>{/if}
+      {#if errors.url}<p class="error-text" id="edit-url-{link.id}-error">{errors.url}</p>{/if}
     </div>
   {:else if isText}
     <div class="cell wide">
@@ -234,8 +259,9 @@
         placeholder={loaded ? '' : t('share.loading')}
         spellcheck={form.format === 'plain'}
         aria-invalid={!!errors.text || undefined}
+        aria-describedby={errors.text ? `edit-text-${link.id}-error` : undefined}
       ></textarea>
-      {#if errors.text}<p class="error-text">{errors.text}</p>{/if}
+      {#if errors.text}<p class="error-text" id="edit-text-{link.id}-error">{errors.text}</p>{/if}
     </div>
   {/if}
 
@@ -283,8 +309,9 @@
       inputmode="numeric"
       placeholder={t('composer.noLimit')}
       aria-invalid={!!errors.maxClicks || undefined}
+      aria-describedby={errors.maxClicks ? `edit-limit-${link.id}-error` : undefined}
     />
-    {#if errors.maxClicks}<p class="error-text">{errors.maxClicks}</p>{/if}
+    {#if errors.maxClicks}<p class="error-text" id="edit-limit-{link.id}-error">{errors.maxClicks}</p>{/if}
   </div>
 
   <div class="cell">
@@ -301,10 +328,11 @@
         autocapitalize="off"
         placeholder={t('access.noPassword')}
         aria-invalid={!!errors.password || undefined}
+        aria-describedby={errors.password ? `edit-password-${link.id}-error` : undefined}
       />
       <Button icon="refresh" onclick={() => (form.password = generatePassword())}>{t('access.generate')}</Button>
     </div>
-    {#if errors.password}<p class="error-text">{errors.password}</p>{/if}
+    {#if errors.password}<p class="error-text" id="edit-password-{link.id}-error">{errors.password}</p>{/if}
   </div>
 
   {#if isURL}

@@ -18,6 +18,19 @@ export function extractURL(text: string): string | null {
   return m ? m[0] : null;
 }
 
+/** True when a URL leads to one of these hosts, such as Sani's own short links. */
+export function pointsAt(url: string, hosts: string[]): boolean {
+  // "host:8080/x" has no scheme; "mailto:x" has one without a host.
+  const full = /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : /^[^/?#:]+(:\d+)?([/?#]|$)/.test(url) ? `https://${url}` : null;
+  if (!full) return false;
+  try {
+    const host = new URL(full).host.toLowerCase();
+    return !!host && hosts.some((h) => h.toLowerCase() === host);
+  } catch {
+    return false;
+  }
+}
+
 /** Split a destination for display: host is emphasized, the rest recedes. */
 export function displayParts(url: string): { host: string; rest: string } {
   const m = url.match(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)(.*)$/i);

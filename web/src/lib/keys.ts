@@ -25,3 +25,11 @@ export function plainKey(e: KeyboardEvent): boolean {
 export function modEnter(e: KeyboardEvent): boolean {
   return e.key === 'Enter' && (isMac ? e.metaKey : e.ctrlKey);
 }
+
+/** ⌘ plus a letter on Apple devices, Ctrl plus it elsewhere, in any keyboard layout. */
+export function modKey(e: KeyboardEvent, letter: string): boolean {
+  if (!(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey || e.isComposing) return false;
+  const key = e.key.toLowerCase();
+  // Non-Latin layouts report their own letter; fall back to the key's position.
+  return key === letter || (!/^[a-z]$/.test(key) && e.code === `Key${letter.toUpperCase()}`);
+}

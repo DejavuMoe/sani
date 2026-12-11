@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { detent } from '../lib/haptics';
   /* Thirty days at a glance. Hover or focus a day to read it. */
   import type { DayCount } from '../lib/api';
   import { formatDay, t } from '../lib/i18n.svelte';
@@ -15,7 +16,9 @@
   function onpointermove(e: PointerEvent) {
     const box = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
     const i = Math.floor(((e.clientX - box.left) / box.width) * days.length);
-    active = i >= 0 && i < days.length ? i : null;
+    const next = i >= 0 && i < days.length ? i : null;
+    if (next !== active && next !== null) detent(e);
+    active = next;
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -39,7 +42,7 @@
   onfocus={() => (active ??= days.length - 1)}
   onblur={() => (active = null)}
 >
-  <svg {width} {height} viewBox="0 0 {width} {height}" aria-hidden="true" {onpointermove} onpointerleave={() => (active = null)}>
+  <svg {width} {height} viewBox="0 0 {width} {height}" aria-hidden="true" {onpointermove} onpointerleave={() => (active = null)} onpointercancel={() => (active = null)}>
     <rect class="hit" {width} {height} />
     <rect class="base" x="0" y={height - 1} {width} height="1" />
     {#each days as d, i (d.date)}
@@ -90,6 +93,8 @@
   svg {
     display: block;
     overflow: visible;
+    /* Sideways drags read days; vertical ones still scroll the page. */
+    touch-action: pan-y;
   }
 
   .hit {

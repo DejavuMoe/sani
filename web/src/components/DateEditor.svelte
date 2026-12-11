@@ -2,7 +2,8 @@
   import { untrack } from 'svelte';
   import { clock } from '../lib/clock.svelte';
   import { i18n, t } from '../lib/i18n.svelte';
-  import { toLocalInput, validLocalExpiry } from '../lib/expiry';
+  import { normalizeDate, normalizeTime, toLocalInput, validLocalExpiry } from '../lib/expiry';
+  import { settled } from '../lib/settled.svelte';
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
   import Menu from './Menu.svelte';
@@ -15,7 +16,7 @@
   let timeEntry: HTMLDivElement;
   const pad = (n: number) => String(n).padStart(2, '0');
   const selected = $derived([24, 60].map((limit, i) => {
-    const part = time.split(':')[i] ?? '';
+    const part = normalizeTime(time).split(':')[i] ?? '';
     return /^\d{2}$/.test(part) && Number(part) < limit ? Number(part) : null;
   }));
 
@@ -83,8 +84,21 @@
     const d = new Date(value);
     return Number.isNaN(+d) ? new Date(new Date().getFullYear(), new Date().getMonth(), 1) : new Date(d.getFullYear(), d.getMonth(), 1);
   }));
-  const candidate = $derived(`${date}T${time}`);
+  const candidate = $derived(`${normalizeDate(date)}T${normalizeTime(time)}`);
   const valid = $derived(validLocalExpiry(candidate, clock.now));
+  // Apply is disabled at once; the message waits for a pause or for focus to leave.
+  const problem = settled(() => candidate, (c) => !validLocalExpiry(c, clock.now));
+  /** Show what was understood: "2026/1/5" becomes "2026-01-05" on leaving the field. */
+  function tidy() {
+    // The popover can close around a focused field, blurring it in the middle
+    // of an update where state must not change; a microtask later it may.
+    queueMicrotask(() => {
+      const day = normalizeDate(date), hm = normalizeTime(time);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day) && day !== date) date = day;
+      if (/^\d{2}:\d{2}$/.test(hm) && hm !== time) time = hm;
+    });
+    problem.flush();
+  }
   const first = $derived((month.getDay() + 6) % 7);
   const days = $derived(new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate());
   function dateFor(n: number) { return toLocalInput(new Date(month.getFullYear(), month.getMonth(), n, 12)).slice(0,10); }
@@ -98,6 +112,8 @@
   function applyOnEnter(e: KeyboardEvent) {
     if (e.key !== 'Enter') return;
     e.preventDefault(); e.stopPropagation();
+    // Enter that cannot apply explains why at once instead of after a pause.
+    problem.flush();
     apply();
   }
 </script>
@@ -107,12 +123,12 @@
   <div class="calendar" role="group" aria-label={t('calendar.choose')}>
     {#each (i18n.lang === 'zh' ? ['一', '二', '三', '四', '五', '六', '日'] : ['M', 'T', 'W', 'T', 'F', 'S', 'S']) as day}<span aria-hidden="true">{day}</span>{/each}
     {#each Array(first) as _}<span aria-hidden="true"></span>{/each}
-    {#each Array(days) as _, i}<button type="button" aria-label={new Date(month.getFullYear(), month.getMonth(), i+1).toLocaleDateString(i18n.locale, {dateStyle: 'long'})} aria-pressed={date === dateFor(i+1)} onclick={() => date = dateFor(i+1)}>{i+1}</button>{/each}
+    {#each Array(days) as _, i}<button type="button" aria-label={new Date(month.getFullYear(), month.getMonth(), i+1).toLocaleDateString(i18n.locale, {dateStyle: 'long'})} aria-pressed={normalizeDate(date) === dateFor(i+1)} onclick={() => date = dateFor(i+1)}>{i+1}</button>{/each}
   </div>
   <div class="date-fields">
-    <div class="input"><label for="{id}-date">{t('calendar.date')}</label><input id="{id}-date" class="field" placeholder="YYYY-MM-DD" bind:value={date} onkeydown={applyOnEnter} aria-invalid={!valid || undefined} aria-describedby={!valid ? `${id}-error` : undefined} /></div>
+    <div class="input"><label for="{id}-date">{t('calendar.date')}</label><input id="{id}-date" class="field" placeholder="YYYY-MM-DD" bind:value={date} onkeydown={applyOnEnter} onblur={tidy} aria-invalid={problem.current || undefined} aria-describedby={problem.current ? `${id}-error` : undefined} /></div>
     <div class="input"><label for="{id}-time">{t('calendar.time')}</label><div class="time-entry" bind:this={timeEntry}>
-      <input id="{id}-time" class="field" placeholder="HH:mm" bind:value={time} onkeydown={applyOnEnter} aria-invalid={!valid || undefined} aria-describedby={!valid ? `${id}-error` : undefined} />
+      <input id="{id}-time" class="field" placeholder="HH:mm" bind:value={time} onkeydown={applyOnEnter} onblur={tidy} aria-invalid={problem.current || undefined} aria-describedby={problem.current ? `${id}-error` : undefined} />
       <Menu triggerClass="time-trigger" label={t('calendar.chooseTime')} minWidth={224} align="end">
         {#snippet button()}<Icon name="clock" size={14} />{/snippet}
         {#snippet children(close)}
@@ -136,7 +152,7 @@
       </Menu>
     </div></div>
   </div>
-  {#if !valid}<p id="{id}-error" class="error-text" role="alert">{t('calendar.invalid')}</p>{/if}
+  {#if problem.current}<p id="{id}-error" class="error-text" role="alert">{t('calendar.invalid')}</p>{/if}
   <p class="hint">{t('calendar.zone')}</p>
   <div class="foot"><Button size="sm" variant="ghost" onclick={oncancel}>{t('act.cancel')}</Button><Button size="sm" variant="primary" disabled={!valid} onclick={apply}>{t('calendar.apply')}</Button></div>
 </div>

@@ -5,6 +5,7 @@
   import Dialog from './Dialog.svelte';
 
   const rows: [string[], MessageKey][] = [
+    [[mod, 'K'], 'keys.palette'],
     [['N'], 'keys.new'],
     [[mod, 'V'], 'keys.paste'],
     [['/'], 'keys.search'],
@@ -14,6 +15,7 @@
     [['E'], 'keys.edit'],
     [[mod, '↵'], 'keys.save'],
     [isMac ? ['⌘', '⌫'] : ['Del'], 'keys.delete'],
+    [[mod, 'Z'], 'keys.undo'],
     [['X'], 'keys.pick'],
     [['Esc'], 'keys.escape'],
     [['?'], 'keys.help'],

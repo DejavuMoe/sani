@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { detent } from '../lib/haptics';
   import type { DayCount } from '../lib/api';
   import { formatDay, formatNumber, t } from '../lib/i18n.svelte';
 
@@ -46,7 +47,9 @@
   function onpointermove(e: PointerEvent) {
     const box = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
     const i = Math.floor((e.clientX - box.left - LEFT) / slot);
-    activeDate = days[i]?.date ?? null;
+    const next = days[i]?.date ?? null;
+    if (next !== activeDate && next !== null) detent(e);
+    activeDate = next;
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -90,7 +93,8 @@
   onblur={() => (activeDate = null)}
 >
   {#if width > 0 && days.length > 0}
-    <svg {width} {height} aria-hidden="true" {onpointermove} onpointerleave={() => (activeDate = null)}>
+    <!-- Sideways drags read days; vertical ones scroll the page, which cancels the read. -->
+    <svg {width} {height} aria-hidden="true" {onpointermove} onpointerleave={() => (activeDate = null)} onpointercancel={() => (activeDate = null)}>
       {#if active >= 0}
         <rect class="band" x={LEFT + active * slot} y={TOP - 4} width={slot} height={plotH + 4} rx="4" />
       {/if}
@@ -147,8 +151,10 @@
     outline-offset: 4px;
   }
 
+  /* Dim only if new figures are slow to come; brighten at once. */
   .dim {
     opacity: 0.45;
+    transition-delay: 150ms;
   }
 
   svg {

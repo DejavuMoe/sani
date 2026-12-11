@@ -60,6 +60,8 @@
     color: var(--text);
     font-size: 20px;
     font-weight: 600;
+    /* Counts that tick up keep their width. */
+    font-variant-numeric: tabular-nums;
     letter-spacing: -0.015em;
     line-height: 1;
     padding-bottom: 3px;

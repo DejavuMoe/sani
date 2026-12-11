@@ -1,11 +1,11 @@
 <script lang="ts">
   import { shareText, shareToast } from '../lib/access';
-  import { ApiError, type Link } from '../lib/api';
+  import { ApiError, type Link, type LinkInput } from '../lib/api';
   import { copyLater } from '../lib/clipboard';
   import { toISO, type Expiry } from '../lib/expiry';
   import { errorText, t } from '../lib/i18n.svelte';
   import { links } from '../lib/links.svelte';
-  import { validMaxClicks } from '../lib/max-clicks';
+  import { normalizeCount, validMaxClicks } from '../lib/max-clicks';
   import { session } from '../lib/session.svelte';
   import { toasts } from '../lib/toast.svelte';
   import { hostOf, stripScheme } from '../lib/url';
@@ -46,9 +46,15 @@
 
   const prefix = $derived(hostOf(session.origin));
 
+  /** Input that arrived while a link was being created; applied once it is. */
+  let queued: (() => void) | null = null;
+
   /** Called by the page for paste-anywhere, drops and ?url= prefills. */
   export function fill(text: string, how: 'paste' | 'drop' | 'prefill', pageTitle = '') {
-    if (busy) return;
+    if (busy) {
+      queued = () => fill(text, how, pageTitle);
+      return;
+    }
     url = text.trim();
     if (pageTitle) title = pageTitle.trim();
     error = null;
@@ -62,6 +68,64 @@
   export function focus() {
     input?.focus();
     input?.select();
+  }
+
+  /** Shorten a URL with default options, leaving any draft in the form alone. */
+  export async function shorten(text: string) {
+    if (busy || tagBusy) {
+      queued = () => fill(text, 'paste');
+      return;
+    }
+    busy = true;
+    let failure: unknown = null;
+    try {
+      const { link, copied } = await createAndCopy({ url: text.trim(), reuse: reuse || undefined });
+      announce(link, copied);
+      oncreated?.(link, copied);
+    } catch (err) {
+      failure = err;
+    } finally {
+      settle(!failure);
+    }
+    if (failure) {
+      // Hand the URL to the form, where the problem can be fixed.
+      fill(text, 'prefill');
+      const code = failure instanceof ApiError ? failure.code : 'unknown';
+      const field = fieldFor[code] ?? 'other';
+      if (field === 'more') more = true;
+      error = { field, text: errorText(code) };
+    }
+  }
+
+  /** Create a link, copying its share text from inside the current gesture:
+   * the clipboard write starts now and receives the URL when it exists. */
+  async function createAndCopy(input: LinkInput): Promise<{ link: Link; copied: boolean }> {
+    let deliver!: (s: string) => void;
+    let fail!: (e: unknown) => void;
+    const shortUrl = new Promise<string>((res, rej) => ((deliver = res), (fail = rej)));
+    shortUrl.catch(() => {});
+    const copied = copyLater(shortUrl);
+    try {
+      const link = await links.create(input);
+      deliver(shareText(link));
+      return { link, copied: await copied };
+    } catch (err) {
+      fail(err);
+      throw err;
+    }
+  }
+
+  function announce(link: Link, copied: boolean) {
+    if (link.reused) toasts.success(t('created.existing'), { detail: stripScheme(link.shortUrl) });
+    else shareToast(link, copied, true);
+  }
+
+  /** Leave the busy state and apply input that waited for it. */
+  function settle(succeeded = true) {
+    busy = false;
+    const next = queued;
+    queued = null;
+    if (succeeded) next?.();
   }
 
   function reset() {
@@ -104,7 +168,7 @@
       error = { field: 'slug', text: errorText(slugStatus === 'tooLong' ? 'slug_too_long' : `slug_${slugStatus}`) };
       return;
     }
-    const limit = maxClicks.trim();
+    const limit = normalizeCount(maxClicks);
     if (!validMaxClicks(limit)) {
       error = { field: 'other', text: t('err.max_clicks_invalid') };
       return;
@@ -112,16 +176,9 @@
 
     busy = true;
     error = null;
-    // The clipboard write starts inside the key press or click, before the
-    // short URL exists; the promise delivers the text when it does.
-    let deliver!: (s: string) => void;
-    let fail!: (e: unknown) => void;
-    const shortUrl = new Promise<string>((res, rej) => ((deliver = res), (fail = rej)));
-    shortUrl.catch(() => {});
-    const copied = copyLater(shortUrl);
-
+    let ok = false;
     try {
-      const link = await links.create({
+      const created = await createAndCopy({
         url: url.trim(),
         slug: slug.trim() || undefined,
         title: title.trim() || undefined,
@@ -132,20 +189,17 @@
         reuse: reuse || undefined,
         tags: tags.length ? tags : undefined,
       });
-      deliver(shareText(link));
-      const ok = await copied;
-      if (link.reused) toasts.success(t('created.existing'), { detail: stripScheme(link.shortUrl) });
-      else shareToast(link, ok, true);
+      announce(created.link, created.copied);
       reset();
-      oncreated?.(link, ok);
+      ok = true;
+      oncreated?.(created.link, created.copied);
     } catch (err) {
-      fail(err);
       const code = err instanceof ApiError ? err.code : 'unknown';
       const field = fieldFor[code] ?? 'other';
       if (field === 'more') more = true;
       error = { field, text: errorText(code) };
     } finally {
-      busy = false;
+      settle(ok);
       input?.focus();
     }
   }

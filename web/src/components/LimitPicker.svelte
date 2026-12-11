@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from '../lib/i18n.svelte';
-  import { validMaxClicks } from '../lib/max-clicks';
+  import { normalizeCount, validMaxClicks } from '../lib/max-clicks';
   import AccessPopover from './AccessPopover.svelte';
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
@@ -15,7 +15,7 @@
       invalid = true;
       return;
     }
-    value = draft.trim();
+    value = normalizeCount(draft);
     close();
   }
 </script>

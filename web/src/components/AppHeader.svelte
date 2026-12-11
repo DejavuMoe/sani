@@ -1,6 +1,8 @@
 <script lang="ts">
   import { tooltip } from '../lib/tooltip';
   import { t } from '../lib/i18n.svelte';
+  import { isMac, mod } from '../lib/keys';
+  import { network } from '../lib/network.svelte';
   import { prefs } from '../lib/prefs.svelte';
   import { router } from '../lib/router.svelte';
   import { ui } from '../lib/ui.svelte';
@@ -21,6 +23,21 @@
       <Logo />
     </a>
     <nav class="tools" aria-label={t('menu.label')}>
+      {#if !network.online}
+        <span class="offline" role="status" use:tooltip={t('net.offlineHint')}>
+          <Icon name="offline" size={14} />{t('net.offline')}
+        </span>
+      {/if}
+      <button
+        class="tool"
+        use:tooltip={`${t('palette.title')} (${mod} K)`}
+        aria-label={t('palette.title')}
+        aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}
+        aria-haspopup="dialog"
+        onclick={() => (ui.palette = true)}
+      >
+        <Icon name="command" />
+      </button>
       <button class="tool hide-touch" use:tooltip={`${t('menu.shortcuts')} (?)`} aria-label={t('menu.shortcuts')} onclick={() => (ui.shortcuts = true)}>
         <Icon name="keyboard" />
       </button>
@@ -53,6 +70,8 @@
     top: 0;
     background: var(--bg);
     box-shadow: var(--hair-shadow);
+    /* The header stays put while the page under it changes. */
+    view-transition-name: app-header;
   }
 
   .top.scrolled {
@@ -78,8 +97,24 @@
 
   .tools {
     display: flex;
+    align-items: center;
     gap: 2px;
     margin-right: -6px;
+  }
+
+  .offline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    margin-right: 6px;
+    padding: 0 10px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--warning);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
   }
 
   .tool {
@@ -103,6 +138,18 @@
   @media (hover: none) {
     .hide-touch {
       display: none;
+    }
+  }
+
+  /* Fingers need the full 44px; the icons keep their size. */
+  @media (pointer: coarse) {
+    .tools {
+      gap: 0;
+    }
+
+    .tool {
+      width: 44px;
+      height: 44px;
     }
   }
 </style>

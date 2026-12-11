@@ -44,6 +44,9 @@
     border-radius: 50%;
     background: #fff;
     box-shadow: var(--hair-shadow);
+    /* A slight overshoot reads as a physical flip; a second press mid-way
+     * reverses from where the thumb is. */
+    transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
   }
 
   .switch[aria-checked='true'] .thumb {

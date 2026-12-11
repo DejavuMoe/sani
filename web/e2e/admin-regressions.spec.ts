@@ -201,7 +201,9 @@ for (const profile of profiles) {
       await body.fill('New unsaved draft after discarding');
       await page.getByRole('link', { name: profile.lang === 'zh' ? '设置' : 'Settings', exact: true }).click();
       await expect(guard).toBeVisible();
-      await expect(page).toHaveURL(`${base}/admin/`);
+      // Still on the list, which keeps the filter just applied in its address.
+      const kept = entry === 'sort' ? '?sort=clicks' : entry === 'search' ? `?q=${link.slug}` : '?kind=text';
+      await expect(page).toHaveURL(`${base}/admin/${kept}`);
       await guard.getByRole('button', { name: profile.lang === 'zh' ? '继续编辑' : 'Keep editing', exact: true }).click();
       await expect(body).toHaveValue('New unsaved draft after discarding');
       expect((await (await page.request.get(`${base}/api/admin/v1/links/${link.id}/text`)).json()).text).toBe('Saved body before editing');
