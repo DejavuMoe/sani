@@ -41,6 +41,12 @@ export class AuthForm<Field extends string = 'other'> {
     this.state = { kind: 'error', field, text };
   }
 
+  /** The reader changed what an error was about, so it no longer applies;
+   * a rate limit keeps counting down. */
+  edited(...fields: Field[]): void {
+    if (this.state.kind === 'error' && fields.includes(this.state.field)) this.state = { kind: 'idle' };
+  }
+
   rateLimit(seconds: number): void {
     this.clearTimer();
     const initial = Math.max(1, Math.ceil(seconds));

@@ -48,6 +48,23 @@ export function sameExpiry(a: Expiry, b: Expiry): boolean {
 }
 
 /** Round-trip validation rejects rollover dates and nonexistent local DST times. */
+/** Dates as people type them: "2026/1/5", "2026.1.5", "2026年1月5日",
+ * "20260105" or full-width digits become "2026-01-05". Anything else comes
+ * back trimmed, for validation to reject. */
+export function normalizeDate(value: string): string {
+  const s = value.normalize('NFKC').trim();
+  const m = s.match(/^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?$/) ?? s.match(/^(\d{4})(\d{2})(\d{2})$/);
+  return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : s;
+}
+
+/** Times as people type them: "9:5", "9.30", "9点30", "930", "0930" or "9"
+ * become "HH:mm"; out-of-range values stay for validation to reject. */
+export function normalizeTime(value: string): string {
+  const s = value.normalize('NFKC').trim();
+  const m = s.match(/^(\d{1,2})\s*[:.时点]\s*(\d{1,2})\s*分?$/) ?? s.match(/^(\d{1,2})(\d{2})$/) ?? s.match(/^(\d{1,2})\s*[时点]?$/);
+  return m ? `${m[1].padStart(2, '0')}:${(m[2] ?? '0').padStart(2, '0')}` : s;
+}
+
 export function validLocalExpiry(value: string, now = Date.now()): boolean {
   const date = new Date(value);
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) && !Number.isNaN(+date) && toLocalInput(date) === value && +date > now;

@@ -474,7 +474,7 @@ class LinksStore {
     }
   }
 
-  /** Delete right away and offer undo; no confirmation dialog. */
+  /** Delete right away and offer undo at once; no confirmation dialog. */
   async remove(link: Link) {
     if (this.stale) return;
     if (this.editingId === link.id && editor.check?.()) { editor.request(() => { void this.remove(link); }); return; }
@@ -488,11 +488,18 @@ class LinksStore {
     if (this.expandedId === link.id) this.expandedId = null;
     if (this.editingId === link.id) this.editingId = null;
     if (this.selectedId === link.id) this.selectedId = neighbor?.id ?? null;
+    const deletion = api.deleteLink(link.id);
+    // The row is already gone, so the undo is offered now; it waits for the
+    // deletion to land before bringing the link back.
+    const toast = toasts.show(t('detail.deleted', { slug: '/' + link.slug }), {
+      action: { label: t('act.undo'), undo: true, run: () => deletion.then(() => this.restore(link, index), () => {}) },
+    });
     try {
-      await api.deleteLink(link.id);
+      await deletion;
     } catch (e) {
       this.place(link, index);
-      toasts.error(errorText(e instanceof ApiError ? e.code : 'unknown'));
+      // The "deleted" toast becomes the failure, where the reader is looking.
+      toasts.replace(toast, errorText(e instanceof ApiError ? e.code : 'unknown'), { tone: 'error', duration: 5000 });
       return;
     }
     ++this.revision;
@@ -502,9 +509,6 @@ class LinksStore {
       this.total = Math.max(0, this.total - 1);
     }
     await this.refresh();
-    toasts.show(t('detail.deleted', { slug: '/' + link.slug }), {
-      action: { label: t('act.undo'), run: () => this.restore(link, index) },
-    });
   }
 
   startPicking() {
@@ -601,14 +605,14 @@ class LinksStore {
     this.total = Math.max(0, this.total - (before - this.items.length));
     if (this.selectedId !== null && selected.has(this.selectedId)) this.selectedId = null;
     this.stopPicking();
-    await this.refresh();
-    if (!deleted.size) {
-      toasts.show(t('bulk.unchanged'));
-      return;
+    // Report before the reconciling refresh, which may be slow or fail.
+    if (!deleted.size) toasts.show(t('bulk.unchanged'));
+    else {
+      toasts.show(t('bulk.deleted', { n: deleted.size }), {
+        action: { label: t('act.undo'), undo: true, run: () => this.bulkRestore(removed) },
+      });
     }
-    toasts.show(t('bulk.deleted', { n: deleted.size }), {
-      action: { label: t('act.undo'), run: () => this.bulkRestore(removed) },
-    });
+    await this.refresh();
   }
 
   private async bulkRestore(removed: { link: Link; index: number }[]) {
@@ -625,8 +629,8 @@ class LinksStore {
         this.place({ ...restored, spark: link.spark }, index);
         this.flash(restored.id);
       }
-      await this.refresh();
       toasts.show(t('bulk.restored', { n: items.length }));
+      await this.refresh();
     } catch (e) {
       toasts.error(errorText(e instanceof ApiError ? e.code : 'unknown'));
     }
@@ -638,8 +642,8 @@ class LinksStore {
       this.place({ ...restored, spark: link.spark }, index);
       this.flash(restored.id);
       this.selectedId = restored.id;
-      await this.refresh();
       toasts.show(t('detail.restored', { slug: '/' + restored.slug }));
+      await this.refresh();
     } catch (e) {
       toasts.error(errorText(e instanceof ApiError ? e.code : 'unknown'));
     }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tooltip } from '../lib/tooltip';
   import TagList from './TagList.svelte';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { cubicOut } from 'svelte/easing';
   import { slide } from 'svelte/transition';
   import { copyShare } from '../lib/access';
@@ -12,6 +12,7 @@
   import { links } from '../lib/links.svelte';
   import { download, fileName, qrPNG, qrSVG } from '../lib/qr';
   import { Resource } from '../lib/resource.svelte';
+  import { cachedStats, pendingStats, rememberStats } from '../lib/stats-cache';
   import { toasts } from '../lib/toast.svelte';
   import { formatSize, mediaType } from '../lib/size';
   import { stripScheme } from '../lib/url';
@@ -45,9 +46,28 @@
     untrack(() => load(linkId, days));
   });
 
+  let opened = false;
+
   async function load(linkId: number, days: number) {
+    // Figures on hand show at once. Opening right after the hover that
+    // fetched them asks nothing more; any other load, such as choosing a
+    // range again, still asks underneath, so the chosen range is current.
+    const opening = !opened;
+    opened = true;
+    const cached = cachedStats(linkId, days);
+    if (cached) {
+      statsRes.value = { stats: cached.stats, range: days };
+      if (cached.fresh && opening) {
+        statsRes.phase = 'ready';
+        return;
+      }
+    }
     const outcome = await statsRes.run(
-      (signal) => api.stats(linkId, days, signal).then((stats) => ({ stats, range: days })),
+      (signal) =>
+        (pendingStats(linkId, days) ?? api.stats(linkId, days, signal)).then((stats) => {
+          rememberStats(linkId, days, stats);
+          return { stats, range: days };
+        }),
       () => linkId === id && days === range,
     );
     if (outcome.status === 'ready') {
@@ -56,6 +76,16 @@
       const e = outcome.error;
       if (e instanceof ApiError && e.code === 'not_found' && !editing) links.expandedId = null;
     }
+  }
+
+  /** Delete, and hand focus to the row that takes this one's place. */
+  function remove() {
+    const gone = link.id;
+    void links.remove(link);
+    void tick().then(() => {
+      if (links.selectedId === null || links.selectedId === gone) return;
+      document.querySelector<HTMLElement>(`[data-link="${links.selectedId}"] .main`)?.focus({ preventScroll: true });
+    });
   }
 
   const today = $derived(stats ? stats.days[stats.days.length - 1].count : (link.spark?.[13] ?? 0));
@@ -310,7 +340,7 @@
         </Button>
       {/if}
       <span class="spacer"></span>
-      <Button size="sm" variant="danger" icon="trash" onclick={() => links.remove(link)}>{t('act.delete')}</Button>
+      <Button size="sm" variant="danger" icon="trash" onclick={remove}>{t('act.delete')}</Button>
     </footer>
   {/if}
 </div>
@@ -552,6 +582,8 @@
     font-weight: 600;
     letter-spacing: -0.015em;
     line-height: 1.2;
+    /* Figures that change with the range keep their width. */
+    font-variant-numeric: tabular-nums;
   }
 
   .figs dd.soft {

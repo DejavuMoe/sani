@@ -8,6 +8,7 @@
 <script lang="ts">
   import { api } from '../lib/api';
   import { t } from '../lib/i18n.svelte';
+  import { settled } from '../lib/settled.svelte';
   import { sameSlug, slugProblem } from '../lib/url';
   import Icon from './Icon.svelte';
 
@@ -67,6 +68,11 @@
     };
   });
 
+  // A shape problem ("abc." on the way to "abc.d") waits for a pause or for
+  // focus to leave; saving is still blocked at once through `status`.
+  const shape = settled(() => status, (s) => s === 'invalid' || s === 'tooLong');
+  const shown = $derived<SlugStatus>((status === 'invalid' || status === 'tooLong') && !shape.current ? 'idle' : status);
+
   const message = $derived(
     {
       idle: '',
@@ -76,7 +82,7 @@
       reserved: t('slug.reserved'),
       invalid: t('slug.invalid'),
       tooLong: t('slug.tooLong'),
-    }[status],
+    }[shown],
   );
 
   // The inline field grows with the slug instead of clipping it; wide
@@ -88,7 +94,7 @@
   });
 </script>
 
-<span class={['slug', variant, status !== 'idle' && status]}>
+<span class={['slug', variant, shown !== 'idle' && shown]}>
   <label class="box" for={id}>
     <span class="prefix">{prefix}/</span>
     <input
@@ -101,9 +107,12 @@
       autocapitalize="off"
       enterkeyhint="go"
       maxlength="128"
-      aria-invalid={blocking.includes(status) || undefined}
+      aria-invalid={blocking.includes(shown) || undefined}
       aria-describedby={id ? `${id}-status` : undefined}
+      onblur={() => shape.flush()}
       onkeydown={(e) => {
+        // Submitting is the reader asking whether it is fine: say now.
+        if (e.key === 'Enter') shape.flush();
         if (e.key === 'Enter' && onenter) {
           e.preventDefault();
           onenter();
@@ -113,7 +122,7 @@
   </label>
   {#if variant === 'inline' || message}
     <span class="status" id={id ? `${id}-status` : undefined} aria-live="polite">
-      {#if status === 'available'}<Icon name="check" size={14} stroke={2} />{:else if blocking.includes(status)}<Icon
+      {#if shown === 'available'}<Icon name="check" size={14} stroke={2} />{:else if blocking.includes(shown)}<Icon
           name="alert"
           size={14}
         />{/if}

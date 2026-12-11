@@ -8,7 +8,7 @@
   import { errorText, i18n, t } from '../lib/i18n.svelte';
   import { mod, modEnter } from '../lib/keys';
   import { links } from '../lib/links.svelte';
-  import { validMaxClicks } from '../lib/max-clicks';
+  import { normalizeCount, validMaxClicks } from '../lib/max-clicks';
   import { session } from '../lib/session.svelte';
   import {
     clearShareError,
@@ -72,9 +72,15 @@
   const resumable = $derived(isUploadResumable(phase));
   const pct = $derived(phase.kind === 'uploading' ? Math.round(phase.progress * 100) : 0);
 
+  /** Input that arrived during a submission; applied once it succeeds. */
+  let queued: (() => void) | null = null;
+
   /** Called by the page for text pasted outside any field. */
   export async function fillText(s: string) {
-    if (busy) return;
+    if (busy) {
+      queued = () => void fillText(s);
+      return;
+    }
     text = s;
     phase = resetShareState();
     note = t('share.pasted', { keys: `${mod} ↵` });
@@ -87,7 +93,10 @@
 
   /** Called by the page for files dropped or pasted anywhere. */
   export function fillFile(f: File) {
-    if (busy) return;
+    if (busy) {
+      queued = () => fillFile(f);
+      return;
+    }
     void cancelFileUpload(resume);
     resume = { offset: 0 };
     lastFileDraft = '';
@@ -100,6 +109,12 @@
   export function focus() {
     if (mode === 'text') area?.focus();
     else chooser?.focus();
+  }
+
+  /** Open the file chooser, as asked for from the command palette. */
+  export function choose() {
+    chooser?.focus();
+    if (!busy && filesOn) picker?.click();
   }
 
   function autosize() {
@@ -183,7 +198,7 @@
       slug: slug.trim() || undefined,
       title: title.trim() || undefined,
       expiresAt: toISO(expiry) ?? undefined,
-      maxClicks: maxClicks.trim() ? Number(maxClicks.trim()) : undefined,
+      maxClicks: normalizeCount(maxClicks) ? Number(normalizeCount(maxClicks)) : undefined,
       password: password || undefined,
     };
     try {
@@ -209,8 +224,13 @@
       const ok = await copied;
       shareToast(link, ok, true);
       reset();
+      const next = queued;
+      queued = null;
+      next?.();
     } catch (err) {
       reject(err);
+      // Input that waited would overwrite what still needs fixing.
+      queued = null;
       if (err instanceof DOMException && err.name === 'AbortError') {
         phase = resetShareState();
         toasts.show(t('share.canceled'));

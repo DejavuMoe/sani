@@ -33,6 +33,17 @@
       if (dialog.open) dialog.close();
     }
   });
+
+  // A selection dragged out of a field and released over the backdrop still
+  // clicks the dialog element; only a press that began there dismisses it.
+  let fromBackdrop = false;
+  $effect(() => {
+    const el = dialog;
+    if (!el) return;
+    const down = (e: PointerEvent) => (fromBackdrop = e.target === el);
+    el.addEventListener('pointerdown', down);
+    return () => el.removeEventListener('pointerdown', down);
+  });
 </script>
 
 <dialog
@@ -49,7 +60,8 @@
   oncancel={(e) => { if (!dismissible) e.preventDefault(); }}
   onclick={(e) => {
     // A click on the backdrop lands on the dialog element itself.
-    if (e.target === dialog && dismissible) open = false;
+    if (e.target === dialog && fromBackdrop && dismissible) open = false;
+    fromBackdrop = false;
   }}
 >
   <!-- svelte-ignore a11y_autofocus -->

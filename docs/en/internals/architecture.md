@@ -98,6 +98,8 @@ The admin app is written in Svelte 5 and TypeScript and built with Vite, without
 
 Assets with hashed file names are cached for a year; `index.html` is revalidated every time and carries a strict Content Security Policy.
 
+The server stays the single source of truth; the client keeps only two kinds of local state. The list's search, type, tag and sort live in the address bar's query string (written with `replaceState`, adding no history entries), and each history entry's scroll position is kept in `sessionStorage` and restored once the list has rendered after a reload or Back. Deletions are removed locally with undo first, then reconciled with the server's answer and put back in place if they fail. Statistics are prefetched after hover intent and cached briefly per link and range: an open within 30 seconds uses them directly, after that they show while a new request revalidates them.
+
 Schema 5 rebuilds the tags table to accept normalized six-digit HEX colors as well as legacy named colors. IDs and link associations are preserved. The settings table also stores creation defaults. Back up before upgrading; v0.8.x cannot open schema 5, so a downgrade requires restoring the pre-upgrade database and files.
 
 Schema 6 appends `contents.delete_key` with a unique nonempty index, backfills random keys for existing files, and does not rewrite resources or public URL paths. `/api/v1` and `/api/admin/v1` share input validation, resource creation/update, streaming uploads, SQLite and cache invalidation. The resource API checks a configured single domain; the global slug namespace remains unchanged.

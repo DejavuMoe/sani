@@ -3,12 +3,15 @@
   import AuthShell from '../components/AuthShell.svelte';
   import Button from '../components/Button.svelte';
   import { api, ApiError } from '../lib/api';
+  import Icon from '../components/Icon.svelte';
   import { AuthForm } from '../lib/auth-form.svelte';
+  import { capsLock } from '../lib/caps-lock';
   import { errorText, t } from '../lib/i18n.svelte';
   import { session } from '../lib/session.svelte';
 
   const auth = new AuthForm();
   let password = $state('');
+  let caps = $state(false);
   let shake = $state(false);
   let field = $state<HTMLInputElement>();
 
@@ -50,9 +53,12 @@
       autocomplete="current-password"
       autofocus
       aria-invalid={!!auth.error || undefined}
-      aria-describedby={auth.error ? 'login-error' : undefined}
+      aria-describedby={[auth.error && 'login-error', caps && 'login-caps'].filter(Boolean).join(' ') || undefined}
+      oninput={() => auth.edited('other')}
       onanimationend={() => (shake = false)}
+      use:capsLock={(on) => (caps = on)}
     />
+    {#if caps}<p class="caps-lock" id="login-caps" role="status"><Icon name="alert" size={14} />{t('auth.capsLock')}</p>{/if}
     {#if auth.error}<p class="error-text" id="login-error" role="alert">{auth.error.text}</p>{/if}
     <Button type="submit" variant="primary" size="lg" loading={auth.busy} disabled={auth.locked}>
       {auth.busy ? t('auth.signingIn') : t('auth.signIn')}

@@ -77,7 +77,9 @@
     transform: translateY(1px);
   }
 
-  .btn:disabled {
+  /* Unavailable looks grey; busy keeps its colours, so a quick request
+   * does not flash the button grey and back. */
+  .btn:disabled:not([aria-busy='true']) {
     color: var(--text-3);
     background: var(--surface-2);
     --hbt: var(--line); --hbr: var(--line); --hbb: var(--line); --hbl: var(--line);
@@ -86,10 +88,11 @@
   .btn[aria-busy='true'] {
     cursor: progress;
   }
-  .ghost:disabled, .danger:disabled { background: transparent; --hbt: transparent; --hbr: transparent; --hbb: transparent; --hbl: transparent; }
+  .ghost:disabled:not([aria-busy='true']), .danger:disabled:not([aria-busy='true']) { background: transparent; --hbt: transparent; --hbr: transparent; --hbb: transparent; --hbl: transparent; }
   .btn[aria-busy='true'] > .spinner { position: absolute; inset: 0; margin: auto; }
-  /* The spinner replaces the label; a busy button without one (an upload's percentage) keeps its label. */
-  .btn:has(> .spinner) > .text, .btn:has(> .spinner) :global(.icon) { opacity: 0; }
+  /* The spinner replaces the label, but only once a request is slow enough
+   * to notice; a busy button without one (an upload's percentage) keeps its label. */
+  .btn:has(> .spinner) > .text, .btn:has(> .spinner) :global(.icon) { animation: busy-out 120ms var(--ease) 150ms both; }
   .btn[aria-busy='true'] > .text { white-space: nowrap; }
 
   .text {
@@ -157,12 +160,26 @@
   .spinner {
     border: 1.5px solid currentColor; border-right-color: transparent;
     border-radius: 50%;
-    animation: spin 0.7s linear infinite;
+    animation:
+      spin 0.7s linear infinite,
+      busy-in 120ms var(--ease) 150ms both;
   }
 
   @keyframes spin {
     to {
       transform: rotate(360deg);
+    }
+  }
+
+  @keyframes busy-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes busy-out {
+    to {
+      opacity: 0;
     }
   }
 </style>

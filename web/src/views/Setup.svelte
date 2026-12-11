@@ -3,7 +3,9 @@
   import AuthShell from '../components/AuthShell.svelte';
   import Button from '../components/Button.svelte';
   import { api, ApiError } from '../lib/api';
+  import Icon from '../components/Icon.svelte';
   import { AuthForm } from '../lib/auth-form.svelte';
+  import { capsLock } from '../lib/caps-lock';
   import { errorText, t } from '../lib/i18n.svelte';
   import { session } from '../lib/session.svelte';
 
@@ -19,6 +21,7 @@
   let code = $state(codeFromHash());
   let password = $state('');
   let confirm = $state('');
+  let caps = $state(false);
   let codeField = $state<HTMLInputElement>();
   let passwordField = $state<HTMLInputElement>();
 
@@ -72,6 +75,7 @@
       maxlength="64"
       bind:this={codeField}
       bind:value={code}
+      oninput={() => auth.edited('code', 'other')}
       aria-invalid={auth.error?.field === 'code' || undefined}
       aria-describedby="code-hint"
     />
@@ -91,8 +95,10 @@
       autocomplete="new-password"
       bind:this={passwordField}
       bind:value={password}
+      oninput={() => auth.edited('password', 'confirm', 'other')}
+      use:capsLock={(on) => (caps = on)}
       aria-invalid={auth.error?.field === 'password' || undefined}
-      aria-describedby="password-hint"
+      aria-describedby={caps ? 'password-hint setup-caps' : 'password-hint'}
     />
     {#if auth.error?.field === 'password'}
       <p class="error-text" id="password-hint" role="alert">{auth.error.text}</p>
@@ -107,8 +113,12 @@
       type="password"
       autocomplete="new-password"
       bind:value={confirm}
+      oninput={() => auth.edited('confirm', 'other')}
+      use:capsLock={(on) => (caps = on)}
       aria-invalid={auth.error?.field === 'confirm' || undefined}
+      aria-describedby={caps ? 'setup-caps' : undefined}
     />
+    {#if caps}<p class="caps-lock" id="setup-caps" role="status"><Icon name="alert" size={14} />{t('auth.capsLock')}</p>{/if}
     {#if auth.error?.field === 'confirm' || auth.error?.field === 'other'}
       <p class="error-text" role="alert">{auth.error.text}</p>
     {/if}

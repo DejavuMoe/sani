@@ -11,7 +11,7 @@ import { data as status } from '../.vitepress/data/status.data'
 | 核心模块 | 交付状态 | 覆盖特性 |
 |---|---|---|
 | 跳转与统计 | <span class="sn-status done">已完成</span> | 内存分片缓存、点击批量聚合、爬虫与预取过滤、有效期、访问配额 |
-| 管理界面 | <span class="sn-status done">已完成</span> | 中英双语、深浅主题、键盘快捷键、批量操作、二维码、书签小脚本、PWA 分享菜单 |
+| 管理界面 | <span class="sn-status done">已完成</span> | 中英双语、深浅主题、键盘快捷键与命令面板、批量操作、二维码、书签小脚本、PWA 分享菜单 |
 | 标签管理 | <span class="sn-status done">已完成</span> | 短链接、文本与文件的彩色标签，创建与编辑时分配，按标签或未标记筛选，JSON/CSV 迁移（v0.5.0 起） |
 | 文本与文件分享 | <span class="sn-status done">已完成</span> | `/p/` 路由下的纯文本与代码展示、独立文件域名安全下载（v0.3.0 起） |
 | 访问密码 | <span class="sn-status done">已完成</span> | 链接、文本与文件的密码保护，访客验证、错误限流及密码导入导出（v1.0.0 起） |

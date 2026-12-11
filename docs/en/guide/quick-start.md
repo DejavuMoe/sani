@@ -72,6 +72,6 @@ Opening a short link from the admin app doesn’t count as a click, so your own 
 
 ## Next
 
-- [Everyday use](./usage): manage links, access passwords, tags, text and file sharing, shortcuts and bookmarklets.
+- [Everyday use](./usage): manage links, access passwords, tags, text and file sharing, shortcuts, the command palette and bookmarklets.
 - [Deployment](./deploy): put it on a server with your domain and HTTPS.
 - [HTTP API](../reference/api): create and manage links from scripts.

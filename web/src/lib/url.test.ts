@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { displayParts, extractURL, sameSlug, slugProblem, stripScheme } from './url';
+import { displayParts, extractURL, sameSlug, slugProblem, stripScheme, pointsAt } from './url';
 
 describe('extractURL', () => {
   it('accepts direct URLs that the server accepts', () => {
@@ -71,5 +71,19 @@ describe('slugs', () => {
     ['𐐀', '𐐨', true],
   ])('uses server identity for %s and %s', (a, b, equal) => {
     expect(sameSlug(a, b)).toBe(equal);
+  });
+});
+
+describe('pointsAt', () => {
+  it('recognizes our own hosts with or without a scheme', () => {
+    expect(pointsAt('https://S.example/abc', ['s.example'])).toBe(true);
+    expect(pointsAt('s.example/abc', ['s.example'])).toBe(true);
+    expect(pointsAt('localhost:8080/x', ['localhost:8080'])).toBe(true);
+  });
+
+  it('leaves other destinations alone', () => {
+    expect(pointsAt('https://example.com', ['s.example'])).toBe(false);
+    expect(pointsAt('mailto:a@s.example', ['s.example'])).toBe(false);
+    expect(pointsAt('not a url', ['s.example'])).toBe(false);
   });
 });

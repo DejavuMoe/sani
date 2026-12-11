@@ -8,7 +8,7 @@ vi.mock('./api', async (original) => ({
   ...await original<typeof import('./api')>(),
   api: Object.fromEntries(['links', 'updateLink', 'deleteLink', 'restoreLink', 'bulk', 'createLink', 'tags', 'overview', 'deleteTag'].map(name => [name, vi.fn()])),
 }));
-vi.mock('./toast.svelte', () => ({ toasts: { show: vi.fn(), error: vi.fn() } }));
+vi.mock('./toast.svelte', () => ({ toasts: { show: vi.fn(), error: vi.fn(), dismiss: vi.fn(), replace: vi.fn() } }));
 vi.mock('./i18n.svelte', () => ({ t: (key: string) => key, errorText: (key: string) => key }));
 
 const old: Link = {
@@ -519,5 +519,55 @@ describe('management state recovery', () => {
     await loading;
     expect(links.items).toEqual([]);
     expect(links.hasData).toBe(false);
+  });
+});
+
+describe('undo after deleting', () => {
+  it('offers undo before the server answers and restores once the deletion lands', async () => {
+    const deletion = held<void>();
+    vi.mocked(api.deleteLink).mockReturnValue(deletion.promise);
+    vi.mocked(api.restoreLink).mockResolvedValue(old);
+    vi.mocked(api.links).mockResolvedValue(list([]));
+    const pending = links.remove(old);
+
+    expect(links.items).toEqual([]);
+    expect(toasts.show).toHaveBeenCalledWith('detail.deleted', expect.objectContaining({ action: expect.objectContaining({ undo: true }) }));
+    const undone = vi.mocked(toasts.show).mock.lastCall![1]!.action!.run();
+    expect(api.restoreLink).not.toHaveBeenCalled();
+
+    vi.mocked(api.links).mockResolvedValue(list([old]));
+    deletion.resolve();
+    await pending;
+    await undone;
+    expect(api.restoreLink).toHaveBeenCalledWith(old.id);
+    expect(links.items).toEqual([old]);
+    expect(links.selectedId).toBe(old.id);
+  });
+
+  it('turns the undo toast into the failure and puts the row back when the deletion fails', async () => {
+    vi.mocked(toasts.show).mockReturnValue(7);
+    vi.mocked(api.deleteLink).mockRejectedValue(new Error('offline'));
+    await links.remove(old);
+
+    // One toast, in place: no undo left to offer, and no second message.
+    expect(toasts.replace).toHaveBeenCalledWith(7, expect.any(String), expect.objectContaining({ tone: 'error' }));
+    expect(vi.mocked(toasts.replace).mock.lastCall![2]).not.toHaveProperty('action');
+    expect(toasts.error).not.toHaveBeenCalled();
+    expect(links.items).toEqual([old]);
+    expect(links.total).toBe(1);
+  });
+
+  it('reports a bulk deletion before the reconciling refresh finishes', async () => {
+    const refresh = held<ReturnType<typeof list>>();
+    links.startPicking();
+    links.picked.add(old.id);
+    vi.mocked(api.bulk).mockResolvedValue({ items: [old] });
+    vi.mocked(api.links).mockReturnValue(refresh.promise);
+    const pending = links.bulk('delete');
+
+    await vi.waitFor(() => expect(toasts.show).toHaveBeenCalledWith('bulk.deleted', expect.anything()));
+    refresh.resolve(list([]));
+    await pending;
+    expect(links.items).toEqual([]);
   });
 });

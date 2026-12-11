@@ -7,6 +7,9 @@
   import { t } from '../lib/i18n.svelte';
   import { mod } from '../lib/keys';
   import { links, MAX_PICK } from '../lib/links.svelte';
+  import { session } from '../lib/session.svelte';
+  import { ui } from '../lib/ui.svelte';
+  import { extractURL, hostOf, pointsAt } from '../lib/url';
   import Icon, { type IconName } from './Icon.svelte';
   import LinkRow from './LinkRow.svelte';
   import Menu from './Menu.svelte';
@@ -61,6 +64,11 @@
   const nonePicked = $derived(links.picked.size === 0);
   const empty = $derived(links.loaded && !links.stale && links.items.length === 0);
   const blank = $derived(empty && !links.query && !links.kind && links.tag === null);
+  /** A searched-for URL that is not one of ours can be shortened from here. */
+  const queryURL = $derived.by(() => {
+    const url = empty && links.query ? extractURL(links.query) : null;
+    return url && !pointsAt(url, [hostOf(session.origin), location.host]) ? url : null;
+  });
 
   /** Splits a message around {key} placeholders so keys render as keycaps. */
   function withKeys(text: string, keys: Record<string, string[]>) {
@@ -117,7 +125,7 @@
         spellcheck="false"
       />
       {#if links.query}
-        <button class="clear" aria-label={t('list.clearSearch')} onclick={() => (links.search(''), search?.focus())}>
+        <button class="clear hit" aria-label={t('list.clearSearch')} onclick={() => (links.search(''), search?.focus())}>
           <Icon name="x" size={14} />
         </button>
       {:else if !searchFocused}
@@ -179,7 +187,7 @@
   {#if links.picking && !empty}
     <div class="bulkbar" role="group" aria-label={t('bulk.label')}>
       <button
-        class="all"
+        class="all hit"
         disabled={links.stale}
         role="checkbox"
         aria-checked={allPicked ? true : nonePicked ? false : 'mixed'}
@@ -236,6 +244,11 @@
   {:else if empty && links.query}
     <div class="blank">
       <p>{t('list.noResults', { q: links.query })}</p>
+      {#if queryURL}
+        {@const url = queryURL}
+        <button class="text-btn" onclick={() => ui.dispatch({ kind: 'shorten', url })}>{t('list.shortenQuery')}</button>
+      {/if}
+      {#if links.kind}<button class="text-btn" onclick={() => links.setKind(null)}>{t('list.clearKind')}</button>{/if}
       <button class="text-btn" onclick={() => links.search('')}>{t('list.clearSearch')}</button>
     </div>
   {:else if empty}
@@ -565,8 +578,23 @@
     transition: opacity var(--normal) var(--ease);
   }
 
-  .stale {
+  /* Dim only once a load is slow enough to notice; undim at once. */
+  .card.stale {
     color: var(--text-2);
+    transition:
+      opacity var(--normal) var(--ease),
+      color 0ms linear 150ms;
+  }
+
+  /* Touch: the bar's actions get full-size targets. */
+  @media (pointer: coarse) {
+    .bulkbar {
+      height: 52px;
+    }
+
+    .bulkbar button:not(.all) {
+      height: 40px;
+    }
   }
 
   .head {
