@@ -82,7 +82,19 @@ test('the release preflight runs before the shared notes dependency permits publ
   assert.match(notes, /actions: read/);
   assert.match(notes, /node scripts\/check-release\.mjs "\$GITHUB_REPOSITORY" "\$GITHUB_SHA"/);
   for (const job of ['archives', 'image']) {
-    const block = workflow.split(`\n  ${job}:\n`)[1].split(/\n  [a-z]+:\n/)[0];
+    const block = workflow.split(`\n  ${job}:\n`)[1].split(/\n  [a-z][a-z-]*:\n/)[0];
     assert.match(block, /needs: notes/);
   }
+});
+
+test('provenance is retried, and the pushed image is attested by its own job before publishing', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
+  const job = name => workflow.split(`\n  ${name}:\n`)[1].split(/\n  [a-z][a-z-]*:\n/)[0];
+  const attests = name => job(name).match(/uses: actions\/attest-build-provenance@/g)?.length ?? 0;
+  assert.equal(attests('image'), 0);
+  assert.match(job('image'), /digest: \$\{\{ steps\.build\.outputs\.digest \}\}/);
+  assert.match(job('image-provenance'), /needs: image\n/);
+  assert.match(job('image-provenance'), /subject-digest: \$\{\{ needs\.image\.outputs\.digest \}\}/);
+  for (const name of ['archives', 'image-provenance']) assert.equal(attests(name), 3);
+  assert.match(job('publish'), /needs: \[archives, image-provenance\]/);
 });
