@@ -3,8 +3,12 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -102,6 +106,31 @@ func TestImportExamplesRequireAuth(t *testing.T) {
 				t.Fatalf("expired session: %d %s", got.status, got.body)
 			}
 		})
+	}
+}
+
+// The documentation publishes the import examples too and calls them the same
+// files, so the copy embedded here must not drift from the one in docs/.
+func TestImportExamplesMatchDocs(t *testing.T) {
+	root := filepath.Join("..", "..")
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatalf("find the repository root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs")); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("this checkout has no docs to compare with")
+	}
+	for _, name := range []string{"sani.csv", "sani.json"} {
+		served, err := importExamples.ReadFile("examples/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		published, err := os.ReadFile(filepath.Join(root, "docs", "public", "examples", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(served, published) {
+			t.Errorf("internal/server/examples/%s and docs/public/examples/%s differ; keep them byte-identical", name, name)
+		}
 	}
 }
 
