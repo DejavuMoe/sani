@@ -86,7 +86,7 @@ type Server struct {
 	metaMu   sync.Mutex
 	metaJobs map[int64]*metadataJob
 
-	filesHost string        // host[:port] of FilesURL
+	filesHost string        // host[:port] of FilesURL, without a default port
 	filesMu   sync.RWMutex  // uploads hold a read lock until ownership transfers or cleanup finishes
 	downloads chan struct{} // bounds concurrent file downloads
 	share     *template.Template
@@ -122,7 +122,7 @@ func New(opt Options, st *store.Store, rec *clicks.Recorder, fetcher *meta.Fetch
 		metaTest:  cooldownGate{wait: 5 * time.Second},
 	}
 	if opt.FilesURL != "" {
-		_, s.filesHost, _ = strings.Cut(opt.FilesURL, "://")
+		s.filesHost = originHost(opt.FilesURL)
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.cache = cache.New(opt.CacheSize, s.loadTarget)
