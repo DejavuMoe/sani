@@ -1,7 +1,5 @@
 export type ThemePref = 'system' | 'light' | 'dark';
 
-const media = matchMedia('(prefers-color-scheme: dark)');
-
 /** The browser chrome around the page (the theme-color meta in index.html). */
 const chrome = { light: '#f9f9fb', dark: '#111113' } as const;
 
@@ -20,11 +18,12 @@ export function syncThemeColor(theme: 'light' | 'dark') {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', chrome[theme]);
 }
 
-class Prefs {
+export class Prefs {
   theme = $state<ThemePref>(readTheme());
+  private readonly media = matchMedia('(prefers-color-scheme: dark)');
 
   constructor() {
-    media.addEventListener('change', () => this.apply());
+    this.media.addEventListener('change', () => this.apply());
     // The inline bootstrap set the page theme; the chrome follows it from the start.
     syncThemeColor(this.current());
   }
@@ -58,8 +57,8 @@ class Prefs {
   }
 
   private current(): 'light' | 'dark' {
-    return this.theme === 'system' ? (media.matches ? 'dark' : 'light') : this.theme;
+    return this.theme === 'system' ? (this.media.matches ? 'dark' : 'light') : this.theme;
   }
 }
 
-export const prefs = new Prefs();
+export const prefs = typeof matchMedia === 'function' ? new Prefs() : (undefined as unknown as Prefs);
