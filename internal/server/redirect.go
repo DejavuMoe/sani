@@ -218,15 +218,17 @@ func referrerHost(ref string) string {
 	if len(h) == 0 || len(h) > 253 {
 		return ""
 	}
+	upper := false
 	for i := 0; i < len(h); i++ {
 		c := h[i]
 		if c >= 'A' && c <= 'Z' {
-			h = strings.ToLower(h)
-			break
-		}
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_' || c == '[' || c == ']' || c == ':') {
+			upper = true
+		} else if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_' || c == '[' || c == ']' || c == ':') {
 			return ""
 		}
+	}
+	if upper {
+		h = strings.ToLower(h)
 	}
 	return strings.TrimPrefix(h, "www.")
 }
