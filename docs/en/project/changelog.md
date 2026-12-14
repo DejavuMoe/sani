@@ -2,9 +2,16 @@
 
 <p class="lead">Every release’s changes are recorded here. Versions follow <a href="./versioning">semantic versioning</a>; from v1.0.0, documented public contracts stay compatible within each major version. Breaking changes include upgrade instructions here.</p>
 
-## Unreleased
+## v2.0.4
 
-- Release workflow: when writing provenance to the public Sigstore transparency log fails, the job tries again after one minute and then three, three tries in all. The image's provenance is now a job of its own, so a rerun only adds the attestation instead of building and pushing a new image.
+2026-12-14 · Fix cross-origin redirects after password unlock, selection and command palette state races, file upload cancel button styling, parallel Settings saves and backend/accessibility edge cases, and remove proven unused legacy code and redundant tests.
+
+Upgrading from v2.0.0–v2.0.3 requires no database migration. The database remains on schema 7, and the HTTP API, configuration and CLI stay compatible. Take a [complete stopped-service backup](../guide/operations#backup-files) before upgrading.
+
+- Backend and sharing: update password-protected short-link unlock CSP `form-action` to `'self' https: http:` so cross-origin redirects at the destination succeed without burning clicks or leaking the locked destination origin before unlock; fix a slice panic on pathless absolute request URIs, default-port matching (`:443`/`:80`) for `SANI_FILES_URL`, orphaned `pending` metadata rows after an ungraceful restart or backup restore, `404 not_found` on idempotent `/uploads/{id}/complete` replays after link deletion, and `referrerHost` validation past the first uppercase letter.
+- Admin state and uploads: opening an item from the command palette clears active multi-selection, and Sign out respects unsaved-editor guards and stays out of recent defaults; fix losing existing tags when creating via Enter before the tag catalog loads, late bulk-delete responses closing another item's editor, quick-shorten overwriting drafts or stalling behind tag creation, queued-paste focus, IME `isComposing` Enter in slug fields, and `/admin/new` re-copy dropping the access password. Restore styled danger button appearance and touch sizing for the file upload cancel action, exit uploading state as soon as creation succeeds, map proxy 413 upload errors to file size limits, and avoid labeling non-resumable validation errors as retryable.
+- Details, Settings and polish: fix stale 404 statistics collapsing a newly opened detail panel, parallel Settings saves overwriting newer fields with stale config snapshots, keyboard re-entry on import, unlocked inputs during Settings saves, immediate Enter validation on invalid default slug lengths, mobile tag filter visibility for selected and untagged filters, 64-character password overflow/clipping, Escape in an editor menu closing the editor, the extra hairline in the shortcuts dialog, initial dark-mode `theme-color`, command palette search box styling collision, slug placeholder contrast, `Favicon` retry after host changes, and reduced-motion animations in list and detail transitions.
+- Tests, dead code and release workflow: remove proven unused Go and Svelte dead code, unused component props/icons/i18n keys and no-op tests; add 42 frontend unit tests, 19 Playwright browser regressions and byte-equality checks between embedded and documentation import examples. When writing provenance to the public Sigstore transparency log fails, the release workflow retries after one minute and three minutes (three tries total), runs image provenance in its own job so reruns only re-attest without rebuilding, and drops leftover dependency-graph configuration from removed design tools.
 
 ## v2.0.3
 
