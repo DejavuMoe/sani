@@ -1,6 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import type { AddressInfo } from 'node:net';
 import { startSani, stopSani, type SaniFixture } from './fixture';
 
 const base = 'http://127.0.0.1:18773';
@@ -96,6 +99,33 @@ test('the visit limit popover validates before anything is sent', async ({ page 
   await field.fill('12');
   await field.press('Enter');
   await expect(trigger).toHaveText('12 次');
+});
+
+test('unlocking a short URL follows a cross-origin redirect without a form-action violation', async ({ page }) => {
+  await login(page);
+  const destination = `http://localhost:${new URL(base).port}/robots.txt`;
+  const hop = createServer((_, res) => res.writeHead(302, { Location: destination }).end());
+  hop.listen(0, '127.0.0.1');
+  await once(hop, 'listening');
+  try {
+    const url = `http://127.0.0.1:${(hop.address() as AddressInfo).port}/hop`;
+    const response = await page.request.post(`${base}/api/admin/v1/links`, { data: { url, password: 'H3KP9W' } });
+    expect(response.ok()).toBe(true);
+    await page.context().clearCookies();
+    const violations: string[] = [];
+    await page.exposeFunction('recordViolation', (directive: string) => violations.push(directive));
+    await page.goto((await response.json()).shortUrl);
+    await page.evaluate(() => document.addEventListener('securitypolicyviolation', event => {
+      if (event.effectiveDirective === 'form-action') (window as any).recordViolation(event.effectiveDirective);
+    }));
+    await page.locator('#password').fill('H3KP9W');
+    await page.locator('#password').press('Enter');
+    await expect(page).toHaveURL(destination);
+    await expect(page.locator('body')).toContainText('Disallow: /');
+    expect(violations).toEqual([]);
+  } finally {
+    await new Promise<void>(resolve => hop.close(() => resolve()));
+  }
 });
 
 for (const [lang, theme] of [['zh', 'light'], ['en', 'dark']] as const) {

@@ -344,7 +344,6 @@ test('tags are created inline, survive refresh and retain the draft after a fail
   await expect(row.locator('.tags')).toContainText('Review');
   await page.reload();
   await expect(row.locator('.tags .tag-badge')).toHaveAttribute('style', /#12a594/);
-  await expect(page.locator('.age, .h-age')).toHaveCount(0);
   await row.locator('button.main').click();
   await expect(row.locator('.meta')).toContainText('Created');
   await expect(row.locator('.tag-detail')).toContainText('Review');

@@ -294,7 +294,7 @@
           <li
             animate:flip={{ duration: links.loading || prefersReducedMotion.current ? 0 : 200 }}
             in:slide={{ duration: links.fresh.has(link.id) ? 220 : 0 }}
-            out:slide={{ duration: links.leaving.has(link.id) ? 200 : 0 }}
+            out:slide={{ duration: links.leaving.has(link.id) && !prefersReducedMotion.current ? 200 : 0 }}
           >
             <LinkRow {link} />
           </li>
