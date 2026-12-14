@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Prefs } from './prefs.svelte';
 
 const LIGHT = '#f9f9fb';
 const DARK = '#111113';
@@ -26,10 +27,9 @@ function browser({ stored = null, systemDark = false, theme }: { stored?: string
   };
 }
 
-/** A fresh module, as on page load: prefs reads the browser once, when imported. */
-async function boot() {
-  vi.resetModules();
-  return (await import('./prefs.svelte')).prefs;
+/** A fresh Prefs instance, as on page load: reads the browser once on construction. */
+function boot() {
+  return new Prefs();
 }
 
 afterEach(() => {
@@ -37,45 +37,45 @@ afterEach(() => {
 });
 
 describe('theme-color', () => {
-  it('turns dark on the first load of a stored dark theme', async () => {
+  it('turns dark on the first load of a stored dark theme', () => {
     const page = browser({ stored: 'dark', theme: 'dark' });
-    await boot();
+    boot();
     expect(page.meta.content).toBe(DARK);
   });
 
-  it('turns dark on the first load when the system is dark', async () => {
+  it('turns dark on the first load when the system is dark', () => {
     const page = browser({ systemDark: true, theme: 'dark' });
-    await boot();
+    boot();
     expect(page.meta.content).toBe(DARK);
   });
 
-  it('stays light on the first load of a light theme', async () => {
+  it('stays light on the first load of a light theme', () => {
     const page = browser({ stored: 'light', systemDark: true, theme: 'light' });
-    await boot();
+    boot();
     expect(page.meta.content).toBe(LIGHT);
   });
 
-  it('is put right by apply even when the page theme already is', async () => {
+  it('is put right by apply even when the page theme already is', () => {
     const page = browser({ stored: 'dark', theme: 'dark' });
-    const prefs = await boot();
+    const prefs = boot();
     page.meta.content = LIGHT;
     prefs.apply();
     expect(page.root.dataset.theme).toBe('dark');
     expect(page.meta.content).toBe(DARK);
   });
 
-  it('follows the chosen theme', async () => {
+  it('follows the chosen theme', () => {
     const page = browser({ theme: 'light' });
-    const prefs = await boot();
+    const prefs = boot();
     prefs.setTheme('dark');
     expect([page.root.dataset.theme, page.meta.content]).toEqual(['dark', DARK]);
     prefs.setTheme('light');
     expect([page.root.dataset.theme, page.meta.content]).toEqual(['light', LIGHT]);
   });
 
-  it('follows the system while the theme is system', async () => {
+  it('follows the system while the theme is system', () => {
     const page = browser({ theme: 'light' });
-    await boot();
+    boot();
     page.systemChanges(true);
     expect([page.root.dataset.theme, page.meta.content]).toEqual(['dark', DARK]);
     page.systemChanges(false);
