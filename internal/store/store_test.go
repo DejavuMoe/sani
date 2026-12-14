@@ -361,6 +361,49 @@ func TestLinkLifecycle(t *testing.T) {
 	}
 }
 
+func TestFailPendingMeta(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	states := map[string]MetaState{
+		"waiting": MetaPending, "trashed": MetaPending,
+		"fetched": MetaOK, "failed": MetaFailed, "manual": MetaManual,
+	}
+	ids := map[string]int64{}
+	for slug, state := range states {
+		l := newLink(slug, "https://example.com/"+slug, 1000)
+		l.Meta = state
+		if err := s.CreateLink(ctx, l, false); err != nil {
+			t.Fatal(err)
+		}
+		ids[slug] = l.ID
+	}
+	if _, err := s.DeleteLink(ctx, ids["trashed"], 2000); err != nil {
+		t.Fatal(err)
+	}
+
+	if n, err := s.FailPendingMeta(ctx); err != nil || n != 2 {
+		t.Fatalf("FailPendingMeta = %d, %v; want 2", n, err)
+	}
+	if n, err := s.FailPendingMeta(ctx); err != nil || n != 0 {
+		t.Fatalf("second FailPendingMeta = %d, %v; want 0", n, err)
+	}
+
+	// The deleted link was settled too: restoring it does not bring the wait back.
+	if _, err := s.RestoreLink(ctx, ids["trashed"]); err != nil {
+		t.Fatal(err)
+	}
+	states["waiting"], states["trashed"] = MetaFailed, MetaFailed
+	for slug, want := range states {
+		l, err := s.GetLink(ctx, ids[slug])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l.Meta != want || l.UpdatedAt != 1000 {
+			t.Errorf("%s: meta = %d, updated at %d; want meta %d, updated at 1000", slug, l.Meta, l.UpdatedAt, want)
+		}
+	}
+}
+
 func TestUpdateLinkTimestampIncreasesInCommitOrder(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
