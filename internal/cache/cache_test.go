@@ -2,7 +2,10 @@ package cache
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -187,15 +190,49 @@ func TestInvalidationDoesNotJoinOldFlight(t *testing.T) {
 	}
 }
 
+// However many keys pass through, the cache keeps as many targets and known
+// misses as it has room for and no more, and misses never evict a target.
 func TestBounded(t *testing.T) {
-	c := New(shardCount*2, func(ctx context.Context, key string) (*Entry, error) {
-		return &Entry{Location: key}, nil
+	const size, keys = shardCount * 8, 10000
+	errUncached := errors.New("not cached")
+	probing := false
+	c := New(size, func(ctx context.Context, key string) (*Entry, error) {
+		switch {
+		case probing:
+			return nil, errUncached // a failed load is not cached, so probing changes nothing
+		case strings.HasPrefix(key, "link"):
+			return &Entry{Location: key}, nil
+		}
+		return nil, nil
 	})
-	for i := range 10000 {
-		c.Get(context.Background(), fmt.Sprint(i))
+	ctx := context.Background()
+	request := func(prefix string) {
+		for i := range keys {
+			c.Get(ctx, prefix+strconv.Itoa(i))
+		}
 	}
-	if hits, _ := c.Len(); hits > shardCount*2 {
-		t.Fatalf("cache holds %d entries, bound is %d", hits, shardCount*2)
+	// cached counts the keys the cache answers without loading them.
+	cached := func(prefix string) (n int) {
+		probing = true
+		defer func() { probing = false }()
+		for i := range keys {
+			if _, err := c.Get(ctx, prefix+strconv.Itoa(i)); err == nil {
+				n++
+			}
+		}
+		return n
+	}
+
+	request("link")
+	if n := cached("link"); n != size {
+		t.Fatalf("cache kept %d of %d targets, want its capacity of %d", n, keys, size)
+	}
+	request("miss")
+	if n := cached("miss"); n != size/4 {
+		t.Fatalf("cache kept %d of %d misses, want its capacity of %d", n, keys, size/4)
+	}
+	if n := cached("link"); n != size {
+		t.Fatalf("%d of %d cached targets survived a flood of misses", n, size)
 	}
 }
 

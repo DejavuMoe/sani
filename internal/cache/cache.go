@@ -179,15 +179,3 @@ func (c *Cache) Invalidate(keys ...string) {
 		s.mu.Unlock()
 	}
 }
-
-// Len reports the number of cached targets and misses.
-func (c *Cache) Len() (hits, misses int) {
-	for i := range c.shards {
-		s := &c.shards[i]
-		s.mu.RLock()
-		hits += len(s.hits)
-		misses += len(s.miss)
-		s.mu.RUnlock()
-	}
-	return hits, misses
-}
