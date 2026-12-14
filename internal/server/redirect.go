@@ -25,7 +25,8 @@ func (s *Server) redirect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	slug := strings.TrimSuffix(r.URL.Path[1:], "/")
+	// The path is empty for a request line such as "GET http://host HTTP/1.1".
+	slug := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	if !links.Plausible(slug) {
 		s.pages.render(w, r, pageNotFound, slug)
 		return

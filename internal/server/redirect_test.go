@@ -1,10 +1,39 @@
 package server
 
 import (
+	"bufio"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
+
+// A request line may name an absolute URI without a path, which net/http
+// passes on as an empty r.URL.Path.
+func TestPathlessAbsoluteURIIsNotFound(t *testing.T) {
+	e := newEnv(t, Options{})
+	addr := e.ts.Listener.Addr().String()
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		fmt.Fprintf(conn, "%s http://%s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", method, addr, addr)
+		// A handler that panics has its connection closed without an answer.
+		resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: method})
+		if err != nil {
+			t.Fatalf("%s http://%s: no response: %v", method, addr, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s http://%s = %d, want 404", method, addr, resp.StatusCode)
+		}
+	}
+}
 
 // TestRedirectCacheHitNoDB proves that once a slug is cached, serving its
 // redirect performs zero database calls and never waits on a write.
