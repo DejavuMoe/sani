@@ -176,23 +176,23 @@ var unlockCopy = map[string]unlockText{
 
 const unlockCSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'%s; frame-ancestors 'none'; base-uri 'none'"
 
-// formTarget is the extra form-action source a short link's form needs:
+// formTarget is the extra form-action sources a short link's form needs:
 // browsers check form-action against every redirect after the submission,
-// so the 303 to the destination must be allowed. Shares redirect to
-// themselves and need nothing.
+// so the 303 to the destination must be allowed, and so must wherever the
+// destination redirects next. Naming the destination would also tell
+// visitors where the link leads before they give the password, so any web
+// address is allowed instead, plus the destination's scheme when it is not
+// a web one. Shares redirect to themselves and need nothing.
 func formTarget(e *cache.Entry) string {
 	if !e.IsURL() {
 		return ""
 	}
-	u, err := url.Parse(e.Location)
-	if err != nil || u.Scheme == "" {
-		return ""
+	target := " https: http:"
+	// Location is already normalized: its scheme is lowercase ASCII.
+	if u, err := url.Parse(e.Location); err == nil && u.Scheme != "" && u.Scheme != "https" && u.Scheme != "http" {
+		target += " " + u.Scheme + ":"
 	}
-	if u.Host == "" {
-		return " " + u.Scheme + ":"
-	}
-	// Location is already normalized: an ASCII host without spaces or ';'.
-	return " " + u.Scheme + "://" + u.Host
+	return target
 }
 
 // The form posts to the page's own URL, so it works without script.
