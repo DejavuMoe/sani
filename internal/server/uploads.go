@@ -322,6 +322,11 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 	defer up.mu.Unlock()
 	if up.state == uploadComplete {
 		l, err := s.store.GetLink(r.Context(), up.linkID)
+		// The receipt outlives its link, which may have been deleted since.
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "no such link")
+			return
+		}
 		if err != nil {
 			s.internalError(w, r, err)
 			return
