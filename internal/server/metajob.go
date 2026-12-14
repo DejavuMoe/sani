@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/DejavuMoe/sani/internal/links"
@@ -20,6 +21,21 @@ type metadataJob struct {
 	link   *store.Link
 	ctx    context.Context
 	cancel context.CancelFunc
+}
+
+// settleOrphanedMeta fails the titles a previous process left pending. Only a
+// job settles a pending title, and none survives a crash or comes along with
+// a restored backup. They are not fetched again here: that could be every
+// link of a large database at once, and the owner can refresh a title.
+func (s *Server) settleOrphanedMeta() error {
+	n, err := s.store.FailPendingMeta(context.Background())
+	if err != nil {
+		return fmt.Errorf("settle interrupted title fetches: %w", err)
+	}
+	if n > 0 {
+		s.log.Info("settled interrupted title fetches", "count", n)
+	}
+	return nil
 }
 
 // startMetaLocked hands pending state to one job, before it can wait for a slot.

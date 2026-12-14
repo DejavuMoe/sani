@@ -146,6 +146,9 @@ func New(opt Options, st *store.Store, rec *clicks.Recorder, fetcher *meta.Fetch
 	if err := s.cleanRestartUploads(); err != nil {
 		return nil, err
 	}
+	if err := s.settleOrphanedMeta(); err != nil {
+		return nil, err
+	}
 
 	if s.web, err = newWebApp(ui); err != nil {
 		return nil, err

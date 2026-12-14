@@ -389,6 +389,17 @@ func (s *Store) SetFetchedMeta(ctx context.Context, id int64, url, title string,
 	return err
 }
 
+// FailPendingMeta marks every title still waiting for a fetch as failed and
+// reports how many there were. Deleted links are included, so restoring one
+// cannot bring the wait back.
+func (s *Store) FailPendingMeta(ctx context.Context) (int64, error) {
+	res, err := s.w.ExecContext(ctx, `UPDATE links SET meta = ? WHERE meta = ?`, MetaFailed, MetaPending)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // DeleteLink marks a link deleted and returns its lookup key. The row stays
 // until PurgeDeleted so the deletion can be undone.
 func (s *Store) DeleteLink(ctx context.Context, id, now int64) (string, error) {

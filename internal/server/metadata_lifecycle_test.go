@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -58,6 +59,62 @@ func TestQueuedMetadataSettlesOnShutdown(t *testing.T) {
 	got, err = reopened.GetLink(ctx, l.ID)
 	if err != nil || got.Meta != store.MetaFailed {
 		t.Fatalf("restarted metadata state = %+v, %v; want failed", got, err)
+	}
+}
+
+// A process that dies while titles are being fetched, or a backup taken at
+// that moment, leaves pending rows that no job will ever settle.
+func TestStartupSettlesOrphanedPendingMetadata(t *testing.T) {
+	for _, fetch := range []bool{true, false} {
+		t.Run(fmt.Sprintf("fetch_%t", fetch), func(t *testing.T) {
+			e := newEnv(t, Options{FetchMeta: fetch})
+			ctx := context.Background()
+			add := func(slug, title string, state store.MetaState) *store.Link {
+				t.Helper()
+				l := &store.Link{Slug: slug, URL: "http://1.1.1.1/unused", Title: title, Meta: state, Redirect: 302, Enabled: true, CreatedAt: 1, UpdatedAt: 1}
+				if err := e.srv.store.CreateLink(ctx, l, false); err != nil {
+					t.Fatal(err)
+				}
+				return l
+			}
+			orphan := add("orphan", "", store.MetaPending)
+			deleted := add("deleted-orphan", "", store.MetaPending)
+			if _, err := e.srv.store.DeleteLink(ctx, deleted.ID, 2); err != nil {
+				t.Fatal(err)
+			}
+			fetched := add("fetched", "Fetched title", store.MetaOK)
+			manual := add("manual", "Manual title", store.MetaManual)
+
+			snapshot := filepath.Join(t.TempDir(), "restored.db")
+			if err := store.Backup(ctx, e.dbPath, snapshot); err != nil {
+				t.Fatal(err)
+			}
+			restored, err := store.Open(ctx, snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer restored.Close()
+			if got, err := restored.GetLink(ctx, orphan.ID); err != nil || got.Meta != store.MetaPending {
+				t.Fatalf("fixture: the snapshot does not carry the pending row: %+v, %v", got, err)
+			}
+			srv, err := New(e.srv.opt, restored, clicks.New(restored, time.UTC), meta.NewDirect(), testUI, e.srv.log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer srv.Shutdown(ctx)
+
+			if got, err := restored.GetLink(ctx, orphan.ID); err != nil || got.Meta != store.MetaFailed {
+				t.Errorf("orphaned title stayed pending after a restart: %+v, %v", got, err)
+			}
+			if got, err := restored.RestoreLink(ctx, deleted.ID); err != nil || got.Meta != store.MetaFailed {
+				t.Errorf("undoing a deletion brought an orphaned pending title back: %+v, %v", got, err)
+			}
+			for _, want := range []*store.Link{fetched, manual} {
+				if got, err := restored.GetLink(ctx, want.ID); err != nil || got.Meta != want.Meta || got.Title != want.Title || got.UpdatedAt != want.UpdatedAt {
+					t.Errorf("a settled title changed at startup: %+v, %v", got, err)
+				}
+			}
+		})
 	}
 }
 
