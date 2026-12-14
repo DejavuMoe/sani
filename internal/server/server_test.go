@@ -674,6 +674,35 @@ func TestConfig(t *testing.T) {
 	}
 }
 
+// The dashboard takes the base URLs SANI_BASE_URL does: one origin, give or
+// take surrounding space, letter case and a trailing slash.
+func TestConfigBaseURLForms(t *testing.T) {
+	e := newShareEnv(t, Options{})
+	patch := func(raw string) reply {
+		return e.req("PATCH", "/api/admin/v1/config", map[string]any{"baseUrl": raw})
+	}
+	for raw, want := range map[string]string{
+		"https://s.example.com":            "https://s.example.com",
+		" \tHTTPS://S.Example.com:8443/\n": "https://s.example.com:8443",
+		"http://[::1]:8080/":               "http://[::1]:8080",
+	} {
+		if r := patch(raw); r.status != 200 || r.json()["baseUrl"] != want {
+			t.Errorf("base URL %q: %d %s, want %s", raw, r.status, r.body, want)
+		}
+	}
+	for _, raw := range []string{
+		"s.example.com", "//s.example.com", "ftp://s.example.com", "https://",
+		"https://s.example.com//", "https://s.example.com/path", "https://s.example.com?q=1",
+		"https://s.example.com#top", "https://user@s.example.com",
+		// Every port of the files host shares its cookies.
+		"https://files.test", "http://files.test:8080", " HTTP://FILES.TEST/ ",
+	} {
+		if r := patch(raw); r.status != 400 || r.code() != "base_url_invalid" {
+			t.Errorf("base URL %q: %d %s, want base_url_invalid", raw, r.status, r.body)
+		}
+	}
+}
+
 func TestAdminApp(t *testing.T) {
 	e := newEnv(t, Options{})
 	if r := e.req("GET", "/", nil); r.status != 302 || r.header.Get("Location") != "/admin/" {

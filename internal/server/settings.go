@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/DejavuMoe/sani/internal/config"
 	"github.com/DejavuMoe/sani/internal/meta"
 	"github.com/DejavuMoe/sani/internal/store"
 )
@@ -254,8 +255,8 @@ func (s *Server) patchConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if !in.BaseURL.Null && strings.TrimSpace(in.BaseURL.Value) != "" {
 			var ok bool
-			base, ok = normalizeOrigin(in.BaseURL.Value)
-			if !ok || s.filesHost != "" && hostname(base) == hostname(s.opt.FilesURL) {
+			base, ok = config.Origin(in.BaseURL.Value)
+			if !ok || s.filesHost != "" && config.Hostname(base) == config.Hostname(s.opt.FilesURL) {
 				writeError(w, http.StatusBadRequest, "base_url_invalid", "use an origin such as https://s.example.com")
 				return
 			}
