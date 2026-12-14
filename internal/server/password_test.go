@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,19 @@ func (e *env) form(path, password string, headers ...string) reply {
 	e.t.Helper()
 	return e.req("POST", path, url.Values{"password": {password}}.Encode(),
 		append([]string{"Content-Type", "application/x-www-form-urlencoded", "User-Agent", human}, headers...)...)
+}
+
+// formAction returns the sources a response's policy lets its forms reach.
+func formAction(t *testing.T, r reply) []string {
+	t.Helper()
+	csp := r.header.Get("Content-Security-Policy")
+	for directive := range strings.SplitSeq(csp, ";") {
+		if fields := strings.Fields(directive); len(fields) > 0 && fields[0] == "form-action" {
+			return fields[1:]
+		}
+	}
+	t.Fatalf("no form-action in %q", csp)
+	return nil
 }
 
 func TestPasswordInput(t *testing.T) {
@@ -55,7 +69,7 @@ func TestPasswordRedirect(t *testing.T) {
 		t.Fatalf("form: %d %s", r.status, r.body)
 	}
 	// Browsers check form-action on the redirect that follows the form.
-	if !strings.Contains(r.header.Get("Content-Security-Policy"), "form-action 'self' https://example.com;") || r.header.Get("Cache-Control") != "no-store" {
+	if !slices.Equal(formAction(t, r), []string{"'self'", "https:", "http:"}) || r.header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("form headers: %v", r.header)
 	}
 	if r := e.form("/gate", "WRONG1"); r.status != 403 {
@@ -82,6 +96,47 @@ func TestPasswordRedirect(t *testing.T) {
 	e.create(map[string]any{"url": "https://example.com/open", "slug": "open"})
 	if r := e.form("/open", "x"); r.status != 405 {
 		t.Fatalf("POST to a plain link: %d", r.status)
+	}
+}
+
+// Browsers check form-action against every redirect that follows the form, so
+// a destination that redirects on to another origin has to stay reachable,
+// and the policy must not name the destination the form is there to hide.
+func TestUnlockFormAction(t *testing.T) {
+	e := newShareEnv(t, Options{})
+	web := []string{"'self'", "https:", "http:"}
+	for _, tc := range []struct {
+		slug, url, hidden string
+		want              []string
+	}{
+		{"secure", "https://locked-destination.example/dest", "locked-destination", web},
+		{"plain", "http://locked-destination.example:8080/dest", "locked-destination", web},
+		// Browsers refuse any scheme the policy does not list.
+		{"app", "weixin://dl/business/?t=locked-ticket", "locked-ticket", append(slices.Clone(web), "weixin:")},
+		{"mail", "mailto:locked-owner@example.com", "locked-owner", append(slices.Clone(web), "mailto:")},
+	} {
+		e.create(map[string]any{"url": tc.url, "slug": tc.slug, "password": "7KQ2MX"})
+		for _, r := range []reply{e.visit("/" + tc.slug), e.form("/"+tc.slug, ""), e.form("/"+tc.slug, "WRONG1")} {
+			if got := formAction(t, r); !slices.Equal(got, tc.want) {
+				t.Errorf("%s (%d): form-action %q, want %q", tc.url, r.status, got, tc.want)
+			}
+			if strings.Contains(fmt.Sprint(r.header)+string(r.body), tc.hidden) {
+				t.Errorf("%s (%d): the locked form reveals its destination: %v", tc.url, r.status, r.header)
+			}
+		}
+		if r := e.form("/"+tc.slug, "7KQ2MX"); r.status != 303 || r.header.Get("Location") != tc.url || r.header.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: right password: %d %v", tc.url, r.status, r.header)
+		}
+	}
+
+	// A share only ever redirects to itself.
+	if r := e.req("POST", "/api/admin/v1/texts", map[string]any{"text": "locked body", "slug": "note", "password": "7KQ2MX"}); r.status != 201 {
+		t.Fatalf("create share: %d %s", r.status, r.body)
+	}
+	for _, r := range []reply{e.visit("/p/note"), e.form("/p/note", "WRONG1")} {
+		if got := formAction(t, r); !slices.Equal(got, []string{"'self'"}) {
+			t.Errorf("share (%d): form-action %q, want only 'self'", r.status, got)
+		}
 	}
 }
 
