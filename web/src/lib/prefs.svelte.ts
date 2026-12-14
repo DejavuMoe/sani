@@ -2,6 +2,9 @@ export type ThemePref = 'system' | 'light' | 'dark';
 
 const media = matchMedia('(prefers-color-scheme: dark)');
 
+/** The browser chrome around the page (the theme-color meta in index.html). */
+const chrome = { light: '#f9f9fb', dark: '#111113' } as const;
+
 function readTheme(): ThemePref {
   try {
     const v = localStorage.getItem('sani.theme');
@@ -12,16 +15,18 @@ function readTheme(): ThemePref {
   return 'system';
 }
 
+/** Colors the browser chrome like the page; index.html starts it light. */
+export function syncThemeColor(theme: 'light' | 'dark') {
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', chrome[theme]);
+}
+
 class Prefs {
   theme = $state<ThemePref>(readTheme());
-  systemDark = $state(media.matches);
-  resolved = $derived<'light' | 'dark'>(this.theme === 'system' ? (this.systemDark ? 'dark' : 'light') : this.theme);
 
   constructor() {
-    media.addEventListener('change', (e) => {
-      this.systemDark = e.matches;
-      this.apply();
-    });
+    media.addEventListener('change', () => this.apply());
+    // The inline bootstrap set the page theme; the chrome follows it from the start.
+    syncThemeColor(this.current());
   }
 
   setTheme(theme: ThemePref) {
@@ -43,13 +48,17 @@ class Prefs {
 
   apply() {
     const root = document.documentElement;
-    const next = this.theme === 'system' ? (media.matches ? 'dark' : 'light') : this.theme;
+    const next = this.current();
+    syncThemeColor(next);
     if (root.dataset.theme === next) return;
     // Swap colors in one frame instead of letting every transition animate.
     root.classList.add('theme-switching');
     root.dataset.theme = next;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next === 'dark' ? '#111113' : '#f9f9fb');
     requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theme-switching')));
+  }
+
+  private current(): 'light' | 'dark' {
+    return this.theme === 'system' ? (media.matches ? 'dark' : 'light') : this.theme;
   }
 }
 

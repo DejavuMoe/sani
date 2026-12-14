@@ -5,7 +5,7 @@
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
 
-  let { value = $bindable(''), id, triggerClass = 'opt' }: { value?: string; id: string; triggerClass?: string } = $props();
+  let { value = $bindable(''), id }: { value?: string; id: string } = $props();
 
   let draft = $state('');
   let invalid = $state(false);
@@ -23,7 +23,7 @@
 <AccessPopover
   label={t('composer.maxClicks')}
   width={240}
-  triggerClass={[triggerClass, value && 'set'].filter(Boolean).join(' ')}
+  triggerClass={value ? 'opt set' : 'opt'}
   onopen={() => ((draft = value), (invalid = false))}
 >
   {#snippet trigger()}

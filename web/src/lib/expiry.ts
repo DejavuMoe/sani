@@ -47,7 +47,6 @@ export function sameExpiry(a: Expiry, b: Expiry): boolean {
   return false;
 }
 
-/** Round-trip validation rejects rollover dates and nonexistent local DST times. */
 /** Dates as people type them: "2026/1/5", "2026.1.5", "2026年1月5日",
  * "20260105" or full-width digits become "2026-01-05". Anything else comes
  * back trimmed, for validation to reject. */
@@ -65,6 +64,7 @@ export function normalizeTime(value: string): string {
   return m ? `${m[1].padStart(2, '0')}:${(m[2] ?? '0').padStart(2, '0')}` : s;
 }
 
+/** Round-trip validation rejects rollover dates and nonexistent local DST times. */
 export function validLocalExpiry(value: string, now = Date.now()): boolean {
   const date = new Date(value);
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) && !Number.isNaN(+date) && toLocalInput(date) === value && +date > now;

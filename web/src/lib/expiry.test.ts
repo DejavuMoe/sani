@@ -1,5 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeDate, normalizeTime, validLocalExpiry } from './expiry';
+import { fromISO, normalizeDate, normalizeTime, sameExpiry, toISO, toLocalInput, validLocalExpiry } from './expiry';
+
+describe('expiry', () => {
+  it('rejects malformed, rolled-over and past local dates before applying them', () => {
+    const now = +new Date(2028, 0, 1);
+    expect(validLocalExpiry('2028-02-29T12:30', now)).toBe(true);
+    for (const value of ['2027-02-29T12:30', '2028-02-30T12:30', '2028-02-29T24:00', '2028-13-01T12:30', '2028-02-29T12:60', '2028-02-29', '2028-02-29T12:30Z', '2028-01-01T00:00']) {
+      expect(validLocalExpiry(value, now), value).toBe(false);
+    }
+  });
+  it('resolves presets when saved', () => {
+    const before = Date.now();
+    const iso = toISO({ preset: '1d' })!;
+    const ms = Date.parse(iso) - before;
+    expect(ms).toBeGreaterThanOrEqual(86_400_000 - 50);
+    expect(ms).toBeLessThan(86_400_000 + 1000);
+    expect(toISO({ preset: 'never' })).toBeNull();
+  });
+
+  it('round-trips a stored time through the picker', () => {
+    const d = new Date(2026, 9, 1, 14, 30);
+    const e = fromISO(d.toISOString());
+    expect(e).toEqual({ at: toLocalInput(d) });
+    expect(toISO(e)).toBe(d.toISOString());
+    expect(sameExpiry(fromISO(null), { preset: 'never' })).toBe(true);
+  });
+});
 
 describe('forgiving date and time entry', () => {
   it.each([

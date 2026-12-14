@@ -3,6 +3,7 @@
   import TagList from './TagList.svelte';
   import { tick, untrack } from 'svelte';
   import { cubicOut } from 'svelte/easing';
+  import { prefersReducedMotion } from 'svelte/motion';
   import { slide } from 'svelte/transition';
   import { copyShare } from '../lib/access';
   import { api, ApiError, type Link, type LinkStats } from '../lib/api';
@@ -44,6 +45,8 @@
     const linkId = id;
     const days = range;
     untrack(() => load(linkId, days));
+    // Stats asked for another range, or for a detail that has closed, must not land.
+    return () => statsRes.invalidate();
   });
 
   let opened = false;
@@ -74,7 +77,8 @@
       links.upsert({ ...outcome.value.stats.link, spark: undefined });
     } else if (outcome.status === 'failed') {
       const e = outcome.error;
-      if (e instanceof ApiError && e.code === 'not_found' && !editing) links.expandedId = null;
+      // A link gone from the server closes its own detail, never one opened since.
+      if (e instanceof ApiError && e.code === 'not_found' && !editing && links.expandedId === linkId) links.expandedId = null;
     }
   }
 
@@ -158,7 +162,7 @@
   );
 </script>
 
-<div class="detail" id="detail-{link.id}" transition:slide={{ duration: 250, easing: cubicOut }}>
+<div class="detail" id="detail-{link.id}" transition:slide={{ duration: prefersReducedMotion.current ? 0 : 250, easing: cubicOut }}>
   {#if editing}
     <LinkEditor {link} />
   {:else}
@@ -304,7 +308,7 @@
                 : t('access.noLimit')}
             </dd>
           </div>
-          <div>
+          <div class="password-row">
             <dt>{t('access.password')}</dt>
             {#if link.password}
               <dd class="password">
@@ -704,18 +708,29 @@
     gap: 12px;
   }
 
-  /* Masked until shown; the two square actions sit on the row's end. */
+  /* Masked until shown; the two square actions sit on the row's end. A
+     password too long for the row takes a line of its own and wraps there,
+     so it never pushes them out of the card. */
+  .meta .password-row {
+    flex-wrap: wrap;
+  }
+
   .meta .password {
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    margin: -6px -6px -6px 0;
+    min-width: 0;
+    margin: -6px -6px -6px auto;
   }
 
   .meta .password .code {
+    min-width: 0;
     margin-right: 4px;
     color: var(--text);
     letter-spacing: 0.04em;
+    text-align: left;
+    overflow-wrap: anywhere;
+    word-break: break-all;
   }
 
   .meta dt {

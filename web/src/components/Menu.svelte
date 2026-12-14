@@ -1,8 +1,9 @@
 <script lang="ts">
   /*
    * A menu in the browser's top layer (the Popover API): it is never clipped
-   * by a scrolling parent, closes on outside click and Escape for free, and
-   * the invoking button toggles it without racing the light dismiss.
+   * by a scrolling parent, closes on outside click for free, and the invoking
+   * button toggles it without racing the light dismiss. Escape closes the menu
+   * itself and goes no further, so a form or editor around it stays open.
    */
   import type { Snippet } from 'svelte';
   import { onDestroy, tick } from 'svelte';
@@ -14,7 +15,6 @@
     triggerClass = '',
     align = 'start',
     minWidth = 180,
-    disabled = false,
     expanded = false,
   }: {
     button: Snippet<[boolean]>;
@@ -23,7 +23,6 @@
     triggerClass?: string;
     align?: 'start' | 'end';
     minWidth?: number;
-    disabled?: boolean;
     expanded?: boolean;
   } = $props();
 
@@ -77,6 +76,14 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      // Handled here, so the key never reaches an editor's own Escape.
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+      trigger?.focus();
+      return;
+    }
     const list = items();
     const i = list.indexOf(document.activeElement as HTMLElement);
     let next = -1;
@@ -100,7 +107,6 @@
   aria-haspopup="menu"
   aria-expanded={open || expanded}
   aria-label={label}
-  {disabled}
 >
   {@render button(open || expanded)}
 </button>

@@ -1,6 +1,6 @@
 <script lang="ts">
   /* The mark is the slash every short link is made of: the part after it is yours. */
-  let { size = 20, wordmark = true }: { size?: number; wordmark?: boolean } = $props();
+  let { size = 20 }: { size?: number } = $props();
 </script>
 
 <span class="logo" role="img" aria-label="Sani">
@@ -8,7 +8,7 @@
     <rect width="32" height="32" rx="8" class="tile" />
     <path d="M12.6 23.2 19.4 8.8" class="slash" />
   </svg>
-  {#if wordmark}<span class="word" aria-hidden="true">sani</span>{/if}
+  <span class="word" aria-hidden="true">sani</span>
 </span>
 
 <style>

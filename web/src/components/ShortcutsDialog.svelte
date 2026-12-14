@@ -55,6 +55,7 @@
 
   .keys div:first-child {
     border-top: 0;
+    --hbt: transparent;
   }
 
   dt {

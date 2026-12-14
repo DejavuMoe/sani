@@ -5,16 +5,12 @@
   let {
     icon,
     checked,
-    hint,
-    danger = false,
     onclick,
     children,
   }: {
     icon?: IconName;
     /** Set for choices in a group; renders a check when true. */
     checked?: boolean;
-    hint?: string;
-    danger?: boolean;
     onclick: () => void;
     children: Snippet;
   } = $props();
@@ -22,7 +18,7 @@
 
 <button
   type="button"
-  class={['item', danger && 'danger']}
+  class="item"
   role={checked === undefined ? 'menuitem' : 'menuitemradio'}
   aria-checked={checked}
   tabindex="-1"
@@ -30,7 +26,6 @@
 >
   {#if icon}<Icon name={icon} class="lead" />{/if}
   <span class="label">{@render children()}</span>
-  {#if hint}<span class="hint">{hint}</span>{/if}
   {#if checked !== undefined}
     <span class="check" aria-hidden="true">{#if checked}<Icon name="check" stroke={2} />{/if}</span>
   {/if}
@@ -73,21 +68,10 @@
     font-weight: 400;
   }
 
-  .hint {
-    margin: 0;
-    color: var(--text-3);
-    font-size: 12px;
-  }
-
   .check {
     display: grid;
     width: 16px;
     place-items: center;
     color: var(--text);
-  }
-
-  .danger,
-  .danger :global(.lead) {
-    color: var(--danger);
   }
 </style>

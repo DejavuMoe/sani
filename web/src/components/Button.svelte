@@ -4,10 +4,9 @@
   import Icon, { type IconName } from './Icon.svelte';
 
   type Props = HTMLButtonAttributes & {
-    variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'accent';
+    variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
     size?: 'sm' | 'md' | 'lg';
     icon?: IconName;
-    iconEnd?: IconName;
     loading?: boolean;
     children?: Snippet;
     el?: HTMLButtonElement;
@@ -17,7 +16,6 @@
     variant = 'secondary',
     size = 'md',
     icon,
-    iconEnd,
     loading = false,
     children,
     class: cls = '',
@@ -49,7 +47,6 @@
     <Icon name={icon} size={iconSize} />
   {/if}
   {#if children}<span class="text">{@render children()}</span>{/if}
-  {#if iconEnd}<Icon name={iconEnd} size={iconSize} class="end" />{/if}
 </button>
 
 <style>
@@ -111,15 +108,6 @@
     background: var(--solid-hover);
   }
 
-  .accent {
-    background: var(--solid);
-    color: var(--on-solid);
-  }
-
-  .accent:hover:not(:disabled) {
-    background: var(--solid-hover);
-  }
-
   .secondary {
     --hbt: var(--line-2); --hbr: var(--line-2); --hbb: var(--line-2); --hbl: var(--line-2);
     background: var(--surface);
@@ -151,11 +139,6 @@
 
   .lg { --control-size: var(--control-large); }
   .square { width: var(--control-size); min-width: var(--control-size); padding: 0; }
-
-  .btn :global(.end) {
-    margin-right: -3px;
-    color: var(--text-3);
-  }
 
   .spinner {
     border: 1.5px solid currentColor; border-right-color: transparent;
