@@ -47,9 +47,9 @@ export async function copyText(text: string): Promise<boolean> {
 export async function copyLater(text: Promise<string>): Promise<boolean> {
   if (navigator.clipboard && window.isSecureContext && typeof ClipboardItem !== 'undefined') {
     try {
-      const item = new ClipboardItem({
-        'text/plain': text.then((t) => new Blob([t], { type: 'text/plain' })),
-      });
+      const blob = text.then((t) => new Blob([t], { type: 'text/plain' }));
+      blob.catch(() => {}); // A denied write may never consume the promise.
+      const item = new ClipboardItem({ 'text/plain': blob });
       await navigator.clipboard.write([item]);
       return true;
     } catch {

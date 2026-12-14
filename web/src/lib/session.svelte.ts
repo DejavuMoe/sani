@@ -64,8 +64,9 @@ export class Session {
       if (s.needsSetup) this.model = { kind: 'setup' };
       else if (!s.authenticated) this.model = { kind: 'login' };
       else await this.enter();
-    } catch {
-      this.model = { kind: 'offline' };
+    } catch (err) {
+      this.model = err instanceof ApiError && err.status === 401 && err.code === 'unauthorized'
+        ? { kind: 'login' } : { kind: 'offline' };
     }
   }
 

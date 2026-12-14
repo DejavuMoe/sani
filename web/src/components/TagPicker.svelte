@@ -76,7 +76,7 @@
     else if (!full) value = [...value, id];
   }
   async function create() {
-    if (!normalized || tooLong || full || exact || disabled || creating || !colorValid) return;
+    if (!links.tagsLoaded || !normalized || tooLong || full || exact || disabled || creating || !colorValid) return;
     creating = true;
     error = '';
     try {

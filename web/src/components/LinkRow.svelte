@@ -58,12 +58,7 @@
       links.togglePick(link.id, e.shiftKey);
       return;
     }
-    if (expanded) {
-      links.expandedId = null;
-      links.editingId = null;
-    } else {
-      links.expandedId = link.id;
-    }
+    links.toggleExpanded(link.id);
   }
 
   // A pointer or the keyboard resting on a row will likely open it next:

@@ -111,6 +111,7 @@
       aria-describedby={id ? `${id}-status` : undefined}
       onblur={() => shape.flush()}
       onkeydown={(e) => {
+        if (e.isComposing) return;
         // Submitting is the reader asking whether it is fine: say now.
         if (e.key === 'Enter') shape.flush();
         if (e.key === 'Enter' && onenter) {
@@ -167,7 +168,7 @@
   }
 
   input::placeholder {
-    color: var(--text-4);
+    color: var(--text-3);
     font-family: var(--font-sans);
   }
 

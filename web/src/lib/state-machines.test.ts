@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, type Config, type Link } from './api';
+import { api, ApiError, type Config, type Link } from './api';
 import { AuthForm } from './auth-form.svelte';
 import { editor } from './editor.svelte';
 import { links } from './links.svelte';
 import { Session } from './session.svelte';
 import {
   clearShareError,
+  canRetryUpload,
   failShare,
   isShareBusy,
   isUploadResumable,
@@ -72,6 +73,16 @@ const sampleLink: Link = {
 };
 
 describe('ShareState machine', () => {
+  it.each([
+    [0, 'network', true], [503, 'http_503', true], [409, 'upload_busy', true],
+    [409, 'slug_taken', false], [413, 'file_too_large', false], [400, 'upload_invalid', false],
+    [400, 'password_invalid', false], [403, 'files_disabled', false], [400, 'max_clicks_invalid', false],
+    [400, 'file_required', false], [409, 'upload_offset', false],
+  ] as const)('classifies %s %s for retry even with a pending session', (status, code, retry) => {
+    const error = new ApiError(status, code, code);
+    expect(canRetryUpload(error, 'pending')).toBe(retry);
+  });
+
   it('transitions cleanly through text submission and errors', () => {
     let s = resetShareState();
     expect(isShareBusy(s)).toBe(false);
@@ -164,6 +175,15 @@ describe('SessionModel machine', () => {
     vi.spyOn(api, 'session').mockRejectedValueOnce(new Error('offline'));
     await sess.boot();
     expect(sess.model).toEqual({ kind: 'offline' });
+    expect(sess.mounted).toBe(false);
+  });
+
+  it('returns to login when the session expires between session and config', async () => {
+    const sess = new Session(false);
+    vi.spyOn(api, 'session').mockResolvedValueOnce({ authenticated: true, needsSetup: false });
+    vi.spyOn(api, 'config').mockRejectedValueOnce(new ApiError(401, 'unauthorized', 'expired'));
+    await sess.boot();
+    expect(sess.model).toEqual({ kind: 'login' });
     expect(sess.mounted).toBe(false);
   });
 });

@@ -98,6 +98,7 @@ class LinksStore {
 
   async addTag(name: string, color: TagColor) {
     const tag = await api.createTag(name, color);
+    if (!this.tagsLoaded) return tag;
     this.tagCatalog.invalidate(); // an older catalog request must not hide a just-created tag
     if (!this.tags.some(t => t.id === tag.id)) this.tags = [...this.tags, tag];
     return tag;
@@ -156,10 +157,6 @@ class LinksStore {
   get refreshing() { return this.phase === 'ready' && this.sync === 'refreshing'; }
   readonly overviewResource = new Resource<Overview>();
   get overview(): Overview | null { return this.overviewResource.value; }
-  set overview(value: Overview | null) {
-    this.overviewResource.value = value;
-    this.overviewResource.phase = value !== null ? 'ready' : 'idle';
-  }
   get overviewFailed(): boolean { return this.overviewResource.failed; }
   // Race guards: older requests must not publish over newer work.
   private refreshSeq = 0;
@@ -179,8 +176,12 @@ class LinksStore {
   set expandedId(id: number | null) {
     if (id === this.expandedId) return;
     editor.request(() => {
+      this.picked.clear();
       this.interaction = { mode: 'browse', expandedId: id, editingId: null };
     });
+  }
+  toggleExpanded(id: number) {
+    this.expandedId = this.expandedId === id ? null : id;
   }
   get editingId(): number | null {
     return this.interaction.mode === 'browse' ? this.interaction.editingId : null;
@@ -188,6 +189,7 @@ class LinksStore {
   set editingId(id: number | null) {
     if (id === this.editingId) return;
     editor.request(() => {
+      this.picked.clear();
       if (id !== null) {
         this.interaction = { mode: 'browse', expandedId: id, editingId: id };
       } else if (this.interaction.mode === 'browse') {
@@ -261,7 +263,7 @@ class LinksStore {
       // Checked links the new view doesn't show would be acted on unseen.
       this.picked.clear();
       if (this.interaction.mode === 'pick') {
-        this.interaction = { ...this.interaction, anchor: null };
+        this.interaction.anchor = null;
       }
       if (this.selectedId !== null && !res.items.some((l) => l.id === this.selectedId)) this.selectedId = null;
     } catch (e) {
@@ -415,8 +417,9 @@ class LinksStore {
     onProgress?: (sent: number, total: number) => void,
     signal?: AbortSignal,
     resume?: UploadResume,
+    chunkSize?: number,
   ): Promise<Link> {
-    const link = await api.uploadFile(file, fields, onProgress, signal, resume);
+    const link = await api.uploadFile(file, fields, onProgress, signal, resume, chunkSize);
     this.added(link);
     return link;
   }
@@ -537,7 +540,7 @@ class LinksStore {
       if (!on) this.picked.delete(x);
       else if (this.picked.size < MAX_PICK) this.picked.add(x);
     }
-    this.interaction = { ...this.interaction, anchor: id };
+    this.interaction.anchor = id;
   }
 
   /** Check every loaded link, or none when they already are. */
@@ -557,16 +560,14 @@ class LinksStore {
       editor.request(() => { void this.bulk(action); });
       return;
     }
-    if (this.interaction.mode === 'pick') {
-      this.interaction = { ...this.interaction, busy: true };
-    }
+    const pick = this.interaction;
+    if (pick.mode !== 'pick') return;
+    pick.busy = true;
     try {
       if (action === 'delete') await this.bulkDelete(targets);
       else await this.bulkSwitch(action, targets);
     } finally {
-      if (this.interaction.mode === 'pick') {
-        this.interaction = { ...this.interaction, busy: false };
-      }
+      pick.busy = false;
     }
   }
 
@@ -583,6 +584,7 @@ class LinksStore {
   }
 
   private async bulkDelete(targets: Link[]) {
+    const pick = this.interaction;
     const selected = new Set(targets.map((l) => l.id));
     const candidates = this.items.map((link, index) => ({ link, index })).filter((x) => selected.has(x.link.id));
     let result: Awaited<ReturnType<typeof api.bulk>>;
@@ -604,7 +606,16 @@ class LinksStore {
     this.items = this.items.filter((l) => !selected.has(l.id));
     this.total = Math.max(0, this.total - (before - this.items.length));
     if (this.selectedId !== null && selected.has(this.selectedId)) this.selectedId = null;
-    this.stopPicking();
+    // A slow response can arrive during a new selection or an unrelated edit.
+    if (this.interaction === pick && pick.mode === 'pick') this.stopPicking();
+    else if (this.interaction.mode === 'pick') {
+      for (const id of selected) this.picked.delete(id);
+    } else {
+      this.picked.clear();
+      if (this.expandedId !== null && selected.has(this.expandedId)) {
+        this.interaction = { mode: 'browse', expandedId: null, editingId: null };
+      }
+    }
     // Report before the reconciling refresh, which may be slow or fail.
     if (!deleted.size) toasts.show(t('bulk.unchanged'));
     else {

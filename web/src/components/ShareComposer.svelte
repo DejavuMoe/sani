@@ -11,6 +11,7 @@
   import { normalizeCount, validMaxClicks } from '../lib/max-clicks';
   import { session } from '../lib/session.svelte';
   import {
+    canRetryUpload,
     clearShareError,
     failShare,
     isShareBusy,
@@ -156,7 +157,6 @@
 
   function fail(code: string, canResume = false) {
     const field = fieldFor[code] ?? 'other';
-    if (field === 'more') more = true;
     note = '';
     phase = failShare(field, errorText(code), canResume);
   }
@@ -201,8 +201,8 @@
       maxClicks: normalizeCount(maxClicks) ? Number(normalizeCount(maxClicks)) : undefined,
       password: password || undefined,
     };
+    let link: Link;
     try {
-      let link: Link;
       if (mode === 'text') {
         phase = startTextSubmit(phase);
         link = await links.createText({ ...options, text, format });
@@ -218,15 +218,9 @@
           (sent, total) => (phase = updateUploadProgress(phase, sent / total)),
           controller.signal,
           resume,
+          session.config?.uploadChunkSize,
         );
       }
-      deliver(shareText(link));
-      const ok = await copied;
-      shareToast(link, ok, true);
-      reset();
-      const next = queued;
-      queued = null;
-      next?.();
     } catch (err) {
       reject(err);
       // Input that waited would overwrite what still needs fixing.
@@ -235,9 +229,16 @@
         phase = resetShareState();
         toasts.show(t('share.canceled'));
       } else {
-        fail(err instanceof ApiError ? err.code : 'unknown', mode === 'file');
+        fail(err instanceof ApiError ? err.code : 'unknown', mode === 'file' && canRetryUpload(err, resume.id));
       }
+      return;
     }
+    deliver(shareText(link));
+    reset();
+    const next = queued;
+    queued = null;
+    next?.();
+    shareToast(link, await copied, true);
   }
 
   function onTextKey(e: KeyboardEvent) {
@@ -416,7 +417,13 @@
     </div>
   {/if}
   </fieldset>
-  {#if phase.kind === 'uploading'}<button type="button" class="cancel-upload" onclick={() => phase.kind === 'uploading' && phase.controller.abort()}>{t('share.cancel')}</button>{/if}
+  {#if phase.kind === 'uploading'}
+    <div class="upload-actions">
+      <Button variant="danger" class="cancel-upload" onclick={() => phase.kind === 'uploading' && phase.controller.abort()}>
+        {t('share.cancel')}
+      </Button>
+    </div>
+  {/if}
 </form>
 
 {#if error}
@@ -426,7 +433,13 @@
 {/if}
 
 <style>
-  .cancel-upload { display:block; margin:10px 16px; color:var(--danger); font-size:13px; }
+  .upload-actions {
+    display: flex;
+    justify-content: flex-end;
+    padding: 8px 10px;
+    --hbt: var(--line);
+    --control-size: var(--control-option);
+  }
   .off a { color:var(--accent); }
   .composer {
     border: 0; --hbt: var(--line-2); --hbr: var(--line-2); --hbb: var(--line-2); --hbl: var(--line-2);

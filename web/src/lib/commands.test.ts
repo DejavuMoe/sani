@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fold, matchScore, rank } from './commands';
+import { fold, matchScore, rankGroups, recentCommands, remember } from './commands';
 
 const dark = { title: 'Theme: Dark', keywords: '主题 深色 appearance' };
 const light = { title: 'Theme: Light', keywords: '主题 浅色 appearance' };
@@ -28,13 +28,30 @@ describe('command matching', () => {
     expect(matchScore('新建链接', { title: '新建短链接' })).toBeGreaterThan(0);
   });
 
-  it('ranks title prefixes above keyword matches and keeps ties in order', () => {
-    const ranked = rank('sh', [link, dark, { title: 'Show files only', keywords: '' }, { title: 'Shortcuts' }]);
-    expect(ranked.map((x) => x.title)).toEqual(['Show files only', 'Shortcuts', 'New short link']);
-    expect(rank('', [dark, light])).toEqual([dark, light]);
+  it('ranks groups by their best match and preserves equal scores within each group', () => {
+    const commands = [
+      { ...link, group: 'create' },
+      { title: 'Files to show', group: 'view' },
+      { title: 'Show files only', group: 'view' },
+      { title: 'Shortcuts', group: 'view' },
+    ];
+    const ranked = rankGroups(commands.map(cmd => ({ cmd, score: matchScore('sh', cmd) })));
+    expect(ranked.map(g => g.group)).toEqual(['view', 'create']);
+    expect(ranked[0].items.map(x => x.title)).toEqual(['Show files only', 'Shortcuts', 'Files to show']);
   });
 
-  it('lets a boost reorder equal matches', () => {
-    expect(rank('theme', [dark, light], (x) => (x === light ? 1 : 0))[0]).toBe(light);
+  it('honors a recent-command boost on otherwise equal matches', () => {
+    const ranked = rankGroups([dark, light].map(item => ({
+      cmd: { ...item, group: 'theme' }, score: matchScore('theme', item) + (item === light ? 0.5 : 0),
+    })));
+    expect(ranked[0].items[0].title).toBe(light.title);
+  });
+
+  it('excludes search-only commands from both new and persisted recent history', () => {
+    const logout = { id: 'sign-out', later: true };
+    const safe = { id: 'new-url' };
+    expect(remember([safe.id], logout)).toEqual([safe.id]);
+    expect(recentCommands(['missing', logout.id, safe.id], [safe, logout])).toEqual([safe]);
+    expect(remember(['old', safe.id], safe)).toEqual([safe.id, 'old']);
   });
 });
