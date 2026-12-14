@@ -148,7 +148,7 @@
 
   function removeSelected(e: KeyboardEvent) {
     // With links checked, the delete key acts on all of them.
-    if (links.picked.size) {
+    if (links.picking && links.picked.size > 0) {
       e.preventDefault();
       links.bulk('delete');
       return;
@@ -209,7 +209,7 @@
         if (!l || onButton) return;
         e.preventDefault();
         if (links.picking) links.togglePick(l.id);
-        else links.expandedId = links.expandedId === l.id ? null : l.id;
+        else links.toggleExpanded(l.id);
         break;
       }
       case 'x':

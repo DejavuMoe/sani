@@ -1,4 +1,12 @@
-export type ShareField = 'main' | 'slug' | 'more' | 'other';
+import { ApiError } from './api';
+
+export type ShareField = 'main' | 'slug' | 'other';
+
+export function canRetryUpload(error: unknown, sessionId?: string): boolean {
+  if (!(error instanceof ApiError)) return false;
+  return error.code === 'network' || error.status >= 500 ||
+    (!!sessionId && (error.code === 'upload_busy' || error.code === 'upload_incomplete'));
+}
 
 export type ShareState =
   | { kind: 'idle' }

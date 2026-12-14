@@ -10,10 +10,9 @@
   import Logo from '../components/Logo.svelte';
   import QRCode from '../components/QRCode.svelte';
   import type { Link } from '../lib/api';
-  import { copyText } from '../lib/clipboard';
+  import { copyShare } from '../lib/access';
   import { t } from '../lib/i18n.svelte';
   import { router } from '../lib/router.svelte';
-  import { toasts } from '../lib/toast.svelte';
   import { extractURL, stripScheme } from '../lib/url';
 
   const params = router.current.params;
@@ -32,8 +31,7 @@
 
   async function copy() {
     if (!created) return;
-    copied = await copyText(created.shortUrl);
-    if (copied) toasts.success(t('act.copied'), { detail: stripScheme(created.shortUrl) });
+    copied = await copyShare(created);
   }
 </script>
 

@@ -2,6 +2,7 @@
   import Button from './Button.svelte';
   import { tooltip } from '../lib/tooltip';
   import { flip } from 'svelte/animate';
+  import { prefersReducedMotion } from 'svelte/motion';
   import { slide } from 'svelte/transition';
   import type { LinkKind, Sort } from '../lib/api';
   import { t } from '../lib/i18n.svelte';
@@ -291,7 +292,7 @@
       <ul>
         {#each links.items as link (link.id)}
           <li
-            animate:flip={{ duration: links.loading ? 0 : 200 }}
+            animate:flip={{ duration: links.loading || prefersReducedMotion.current ? 0 : 200 }}
             in:slide={{ duration: links.fresh.has(link.id) ? 220 : 0 }}
             out:slide={{ duration: links.leaving.has(link.id) ? 200 : 0 }}
           >

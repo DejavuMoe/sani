@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { shareText, shareToast } from '../lib/access';
   import { ApiError, type Link, type LinkInput } from '../lib/api';
   import { copyLater } from '../lib/clipboard';
@@ -39,7 +40,8 @@
   let redirect = $state(302);
   let more = $state(false);
   let busy = $state(false);
-  let error = $state<{ field: 'url' | 'slug' | 'more' | 'other'; text: string } | null>(null);
+  type Field = 'url' | 'slug' | 'other';
+  let error = $state<{ field: Field; text: string } | null>(null);
   let note = $state('');
   let pulse = $state(false);
   let input = $state<HTMLInputElement>();
@@ -47,12 +49,12 @@
   const prefix = $derived(hostOf(session.origin));
 
   /** Input that arrived while a link was being created; applied once it is. */
-  let queued: (() => void) | null = null;
+  let queued: ((succeeded: boolean) => void) | null = null;
 
   /** Called by the page for paste-anywhere, drops and ?url= prefills. */
   export function fill(text: string, how: 'paste' | 'drop' | 'prefill', pageTitle = '') {
     if (busy) {
-      queued = () => fill(text, how, pageTitle);
+      queued = (succeeded) => { if (succeeded) fill(text, how, pageTitle); };
       return;
     }
     url = text.trim();
@@ -72,8 +74,8 @@
 
   /** Shorten a URL with default options, leaving any draft in the form alone. */
   export async function shorten(text: string) {
-    if (busy || tagBusy) {
-      queued = () => fill(text, 'paste');
+    if (busy) {
+      queued = () => void shorten(text);
       return;
     }
     busy = true;
@@ -88,11 +90,13 @@
       settle(!failure);
     }
     if (failure) {
-      // Hand the URL to the form, where the problem can be fixed.
-      fill(text, 'prefill');
       const code = failure instanceof ApiError ? failure.code : 'unknown';
+      if (url.trim()) {
+        toasts.error(errorText(code));
+        return;
+      }
+      fill(text, 'prefill');
       const field = fieldFor[code] ?? 'other';
-      if (field === 'more') more = true;
       error = { field, text: errorText(code) };
     }
   }
@@ -125,7 +129,7 @@
     busy = false;
     const next = queued;
     queued = null;
-    if (succeeded) next?.();
+    if (next) void tick().then(() => next(succeeded));
   }
 
   function reset() {
@@ -140,7 +144,7 @@
     redirect = 302;
   }
 
-  const fieldFor: Record<string, 'url' | 'slug' | 'more' | 'other'> = {
+  const fieldFor: Record<string, Field> = {
     url_required: 'url',
     url_invalid: 'url',
     url_too_long: 'url',
@@ -196,10 +200,10 @@
     } catch (err) {
       const code = err instanceof ApiError ? err.code : 'unknown';
       const field = fieldFor[code] ?? 'other';
-      if (field === 'more') more = true;
       error = { field, text: errorText(code) };
     } finally {
       settle(ok);
+      await tick();
       input?.focus();
     }
   }

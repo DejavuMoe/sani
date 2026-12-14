@@ -47,14 +47,25 @@ export function matchScore(query: string, item: Searchable): number {
   return total;
 }
 
-/** Items that match, best first; ties keep their given order. */
-export function rank<T extends Searchable>(query: string, items: T[], boost: (item: T) => number = () => 0): T[] {
-  return items
-    .map((item, index) => ({ item, index, score: matchScore(query, item) }))
-    .filter((x) => x.score > 0)
-    .map((x) => ({ ...x, score: x.score + boost(x.item) }))
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .map((x) => x.item);
+/** Groups follow their best match; within a group, the best comes first. */
+export function rankGroups<T extends { group: string }>(scored: { cmd: T; score: number }[]) {
+  const byGroup = new Map<T['group'], typeof scored>();
+  for (const entry of scored) {
+    const list = byGroup.get(entry.cmd.group) ?? [];
+    list.push(entry);
+    byGroup.set(entry.cmd.group, list);
+  }
+  return [...byGroup]
+    .map(([group, list]) => ({ group, list: list.sort((a, b) => b.score - a.score) }))
+    .sort((a, b) => b.list[0].score - a.list[0].score)
+    .map(({ group, list }) => ({ group, items: list.map((x) => x.cmd) }));
+}
+
+type CommandRef = { id: string; later?: boolean };
+
+export function recentCommands<T extends CommandRef>(recent: string[], commands: T[]): T[] {
+  const byId = new Map(commands.map(c => [c.id, c]));
+  return recent.map(id => byId.get(id)).filter((c): c is T => !!c && !c.later);
 }
 
 /** Recently run command IDs, newest first. */
@@ -68,7 +79,8 @@ export function readRecent(): string[] {
 }
 
 /** Move a command to the front of the recent list and return the new list. */
-export function remember(recent: string[], id: string): string[] {
+export function remember(recent: string[], { id, later }: CommandRef): string[] {
+  if (later) return recent;
   const next = [id, ...recent.filter((x) => x !== id)].slice(0, RECENT_MAX);
   try {
     localStorage.setItem(RECENT_KEY, JSON.stringify(next));

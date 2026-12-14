@@ -176,17 +176,20 @@ async function request<T>(method: string, path: string, body?: unknown, init?: R
     throw new ApiError(0, 'network', 'network error');
   }
   if (res.status === 204) return undefined as T;
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw failure(res.status, data, res.statusText);
+  const data = await res.json().catch(() => {
+    if (res.ok) throw new ApiError(res.status, 'unknown', 'invalid JSON response');
+    return null;
+  });
+  if (!res.ok) throw failure(res.status, data, res.statusText, path.startsWith('/uploads') ? 'file_too_large' : 'too_large');
   return data as T;
 }
 
-function failure(status: number, body: unknown, statusText = ''): ApiError {
+function failure(status: number, body: unknown, statusText = '', tooLargeCode = 'too_large'): ApiError {
   const data = body as { error?: { code?: string; message?: string }; retryAfter?: number } | null;
   const e = data?.error ?? {};
   if (status === 401 && e.code === 'unauthorized') onUnauthorized();
   // A proxy's own 413 has no code, but means the same as Sani's.
-  const code = e.code ?? (status === 413 ? 'too_large' : 'http_' + status);
+  const code = e.code ?? (status === 413 ? tooLargeCode : 'http_' + status);
   return new ApiError(status, code, e.message ?? statusText, data?.retryAfter);
 }
 
@@ -213,7 +216,7 @@ function sendUpload<T>(method: string, path: string, body: XMLHttpRequestBodyIni
     xhr.onload = () => {
       clean();
       if (xhr.status >= 200 && xhr.status < 300 && xhr.response) resolve(xhr.response);
-      else reject(failure(xhr.status, xhr.response));
+      else reject(failure(xhr.status, xhr.response, xhr.statusText, 'file_too_large'));
     };
     xhr.onerror = () => { clean(); reject(new ApiError(0, 'network', 'network error')); };
     xhr.onabort = () => { clean(); reject(new DOMException('upload canceled', 'AbortError')); };
@@ -236,8 +239,16 @@ export async function cancelFileUpload(resume: UploadResume) {
   // A disconnected client cannot guarantee cancellation; the server TTL reclaims it.
 }
 
-async function uploadFile(file: File, fields: FileFields, onProgress?: (sent: number, total: number) => void, signal?: AbortSignal, resume: UploadResume = { offset: 0 }): Promise<Link> {
-  if (file.size <= UPLOAD_CHUNK_SIZE) {
+async function uploadFile(
+  file: File,
+  fields: FileFields,
+  onProgress?: (sent: number, total: number) => void,
+  signal?: AbortSignal,
+  resume: UploadResume = { offset: 0 },
+  chunkSize = UPLOAD_CHUNK_SIZE,
+): Promise<Link> {
+  if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0) chunkSize = UPLOAD_CHUNK_SIZE;
+  if (file.size <= chunkSize) {
     const form = new FormData();
     for (const [k, v] of Object.entries(fields)) if (v !== undefined && v !== '') form.append(k, Array.isArray(v) ? JSON.stringify(v) : String(v));
     form.append('file', file, file.name);
@@ -253,7 +264,7 @@ async function uploadFile(file: File, fields: FileFields, onProgress?: (sent: nu
     }
     onProgress?.(resume.offset, file.size);
     while (resume.offset < file.size) {
-      const start = resume.offset, end = Math.min(start + UPLOAD_CHUNK_SIZE, file.size);
+      const start = resume.offset, end = Math.min(start + chunkSize, file.size);
       const result = await sendUpload<{ offset: number }>('PUT', `/uploads/${resume.id}`, file.slice(start, end), { 'Content-Type': 'application/octet-stream', 'Upload-Offset': String(start) }, (sent) => onProgress?.(start + sent, file.size), signal);
       if (result.offset !== end) throw new ApiError(409, 'upload_offset', 'unexpected upload offset');
       resume.offset = end;

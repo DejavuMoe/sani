@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { Link, LinkKind, Sort } from '../lib/api';
-  import { matchScore, readRecent, remember } from '../lib/commands';
+  import { matchScore, rankGroups, readRecent, recentCommands, remember } from '../lib/commands';
+  import { editor } from '../lib/editor.svelte';
   import { writeFilters, type Filters } from '../lib/filters';
   import { dicts, i18n, t, type Lang, type MessageKey } from '../lib/i18n.svelte';
   import { links } from '../lib/links.svelte';
@@ -58,6 +60,7 @@
   ];
 
   let dialog = $state<HTMLDialogElement>();
+  let listEl = $state<HTMLDivElement>();
   let query = $state('');
   let active = $state(0);
   let recent = $state<string[]>([]);
@@ -73,6 +76,7 @@
       active = 0;
       recent = readRecent();
       dialog.showModal();
+      void tick().then(() => { if (listEl) listEl.scrollTop = 0; });
     } else if (dialog.open) dialog.close();
   });
 
@@ -98,14 +102,13 @@
 
   /** Change the list's filters, from the list itself or from another page. */
   function view(change: Partial<Filters>) {
-    if (onList) {
-      if ('kind' in change) links.setKind(change.kind ?? null);
-      if (change.sort) links.setSort(change.sort);
-      if ('tag' in change) links.setTag(change.tag ?? null);
-      return;
+    if ('kind' in change) links.setKind(change.kind ?? null);
+    if (change.sort) links.setSort(change.sort);
+    if ('tag' in change) links.setTag(change.tag ?? null);
+    if (!onList) {
+      const search = writeFilters(links);
+      router.go(search ? `/?${search}` : '/');
     }
-    const search = writeFilters({ query: links.query, kind: links.kind, sort: links.sort, tag: links.tag, ...change });
-    router.go(search ? `/?${search}` : '/');
   }
 
   const commands = $derived.by((): Command[] => {
@@ -196,7 +199,11 @@
     }
 
     all.push({ id: 'shortcuts', group: 'help', icon: 'keyboard', title: t('keys.title'), keywords: both('keys.title', 'palette.kwShortcuts'), keys: ['?'], run: () => (ui.shortcuts = true) });
-    all.push({ id: 'sign-out', group: 'account', icon: 'logout', title: t('auth.signOut'), keywords: both('auth.signOut', 'palette.kwSignOut'), later: true, run: () => void session.signOut() });
+    all.push({
+      id: 'sign-out', group: 'account', icon: 'logout', title: t('auth.signOut'),
+      keywords: both('auth.signOut', 'palette.kwSignOut'), later: true,
+      run: () => editor.request(() => void session.signOut()),
+    });
     return all;
   });
 
@@ -230,8 +237,7 @@
   const groups = $derived.by((): { group: Group; items: Command[] }[] => {
     const q = query.trim();
     if (!q) {
-      const byId = new Map(commands.map((c) => [c.id, c]));
-      const used = recent.map((id) => byId.get(id)).filter((c): c is Command => !!c);
+      const used = recentCommands(recent, commands);
       const shown = new Set(used.map((c) => c.id));
       const out = used.length ? [{ group: 'recent' as Group, items: used }] : [];
       for (const group of opening) {
@@ -243,7 +249,7 @@
     const scored: { cmd: Command; score: number }[] = [];
     for (const cmd of commands) {
       const score = matchScore(q, cmd);
-      if (score) scored.push({ cmd, score: score + (recent.includes(cmd.id) ? 0.5 : 0) });
+      if (score) scored.push({ cmd, score: score + (!cmd.later && recent.includes(cmd.id) ? 0.5 : 0) });
     }
     const items: { cmd: Command; score: number }[] = [];
     for (const link of links.items) {
@@ -253,17 +259,7 @@
     items.sort((a, b) => b.score - a.score);
     scored.push(...items.slice(0, 5), ...inputCommands(q));
 
-    // Groups follow their best match; within a group, the best comes first.
-    const byGroup = new Map<Group, { cmd: Command; score: number }[]>();
-    for (const entry of scored) {
-      const list = byGroup.get(entry.cmd.group) ?? [];
-      list.push(entry);
-      byGroup.set(entry.cmd.group, list);
-    }
-    return [...byGroup]
-      .map(([group, list]) => ({ group, list: list.sort((a, b) => b.score - a.score) }))
-      .sort((a, b) => b.list[0].score - a.list[0].score)
-      .map(({ group, list }) => ({ group, items: list.map((x) => x.cmd) }));
+    return rankGroups(scored);
   });
 
   const flat = $derived(groups.flatMap((g) => g.items));
@@ -273,7 +269,7 @@
   const current = $derived(Math.min(active, Math.max(flat.length - 1, 0)));
 
   function run(cmd: Command) {
-    if (cmd.group !== 'input' && cmd.group !== 'items') recent = remember(recent, cmd.id);
+    if (cmd.group !== 'input' && cmd.group !== 'items') recent = remember(recent, cmd);
     // Close first, so focus returns to the page before the command moves it.
     dialog?.close();
     ui.palette = false;
@@ -307,8 +303,14 @@
   }
 </script>
 
-<dialog bind:this={dialog} class="palette" aria-label={t('palette.title')} onclose={() => (ui.palette = false)}>
-  <div class="field">
+<dialog
+  bind:this={dialog}
+  class="palette"
+  aria-label={t('palette.title')}
+  oncancel={() => (ui.palette = false)}
+  onclose={(e) => { if (!e.currentTarget.open) ui.palette = false; }}
+>
+  <div class="palette-field">
     <Icon name="search" class="lead" />
     <!-- svelte-ignore a11y_autofocus -->
     <input
@@ -332,7 +334,7 @@
     />
     <kbd class="esc" aria-hidden="true">Esc</kbd>
   </div>
-  <div class="list" id="palette-list" role="listbox" aria-label={t('palette.title')}>
+  <div bind:this={listEl} class="list" id="palette-list" role="listbox" aria-label={t('palette.title')}>
     {#each groups as section (section.group)}
       <div class="section" role="presentation">
         <div class="heading" id="palette-group-{section.group}" aria-hidden="true">{t(groupLabel[section.group])}</div>
@@ -438,7 +440,7 @@
     }
   }
 
-  .field {
+  .palette-field {
     display: flex;
     flex: none;
     align-items: center;
@@ -447,11 +449,11 @@
     --hbb: var(--line);
   }
 
-  .field:focus-within {
+  .palette-field:focus-within {
     --hbb: var(--accent);
   }
 
-  .field :global(.lead) {
+  .palette-field :global(.lead) {
     color: var(--text-3);
   }
 

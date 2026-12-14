@@ -6,7 +6,7 @@ import { toasts } from './toast.svelte';
 
 vi.mock('./api', async (original) => ({
   ...await original<typeof import('./api')>(),
-  api: Object.fromEntries(['links', 'updateLink', 'deleteLink', 'restoreLink', 'bulk', 'createLink', 'tags', 'overview', 'deleteTag'].map(name => [name, vi.fn()])),
+  api: Object.fromEntries(['links', 'updateLink', 'deleteLink', 'restoreLink', 'bulk', 'createLink', 'tags', 'overview', 'createTag', 'deleteTag'].map(name => [name, vi.fn()])),
 }));
 vi.mock('./toast.svelte', () => ({ toasts: { show: vi.fn(), error: vi.fn(), dismiss: vi.fn(), replace: vi.fn() } }));
 vi.mock('./i18n.svelte', () => ({ t: (key: string) => key, errorText: (key: string) => key }));
@@ -51,6 +51,67 @@ beforeEach(() => {
 });
 
 describe('lists racing local writes', () => {
+  it.each(['expandedId', 'editingId'] as const)('opening another row via %s drops old bulk targets', async key => {
+    links.items = [old, { ...old, id: 2 }];
+    links.togglePick(old.id);
+    links[key] = 2;
+    expect(links.picking).toBe(false);
+    expect(links.picked.size).toBe(0);
+    await links.bulk('delete');
+    expect(api.bulk).not.toHaveBeenCalled();
+  });
+
+  it('collapses the edited row on discard without a second pending action', () => {
+    links.editingId = old.id;
+    registerDirty();
+    links.toggleExpanded(old.id);
+    expect(links.editingId).toBe(old.id);
+    expect(editor.pending).not.toBeNull();
+    editor.leave();
+    expect(links.expandedId).toBeNull();
+    expect(links.editingId).toBeNull();
+  });
+
+  it('does not publish a single new tag as the initial catalog', async () => {
+    const first = { id: 1, name: 'old', color: 'blue', count: 1 } as const;
+    const added = { ...first, id: 2, name: 'new', count: 0 };
+    const catalog = held<Awaited<ReturnType<typeof api.tags>>>();
+    vi.mocked(api.tags).mockReturnValueOnce(catalog.promise);
+    vi.mocked(api.createTag).mockResolvedValue(added);
+    const load = links.refreshTags();
+    await links.addTag(added.name, added.color);
+    expect(links.tagsLoaded).toBe(false);
+    catalog.resolve({ items: [first, added], total: 1, untagged: 0 });
+    await load;
+    expect(links.tags).toEqual([first, added]);
+    expect(links.allCount).toBe(1);
+  });
+
+  it.each(['expand', 'edit', 'pick'] as const)('a late bulk deletion preserves a new %s on another row', async mode => {
+    const other = { ...old, id: 2, slug: 'other' };
+    links.items = [old, other];
+    links.total = 2;
+    const deletion = held<{ items: Link[] }>();
+    vi.mocked(api.bulk).mockReturnValueOnce(deletion.promise);
+    vi.mocked(api.links).mockResolvedValue(list([other]));
+    links.togglePick(old.id);
+    const pending = links.bulk('delete');
+    links.stopPicking();
+    if (mode === 'pick') links.togglePick(other.id);
+    else if (mode === 'expand') links.expandedId = other.id;
+    else {
+      links.editingId = other.id;
+      registerDirty();
+    }
+    deletion.resolve({ items: [old] });
+    await pending;
+    expect(links.items).toEqual([other]);
+    expect([...links.picked]).toEqual(mode === 'pick' ? [other.id] : []);
+    expect(links.expandedId).toBe(mode === 'pick' ? null : other.id);
+    expect(links.editingId).toBe(mode === 'edit' ? other.id : null);
+    expect(editor.pending).toBeNull();
+  });
+
   it.each(['refresh', 'load', 'tag-filter'] as const)('%s cannot undo a saved edit', async (mode) => {
     const response = held<ReturnType<typeof list>>();
     if (mode === 'tag-filter') links.tag = 1;
@@ -493,7 +554,7 @@ describe('management state recovery', () => {
     links.selectedId = old.id;
     links.startPicking();
     links.picked.add(old.id);
-    links.overview = { links: 1, clicks: 2, today: 1, days: [] };
+    links.overviewResource.value = { links: 1, clicks: 2, today: 1, days: [] };
 
     links.reset();
     expect(links.items).toEqual([]);
