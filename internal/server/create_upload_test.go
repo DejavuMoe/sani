@@ -175,6 +175,38 @@ func TestChunkUploadRetryOwnershipAndFinalize(t *testing.T) {
 	}
 }
 
+// A completion receipt outlives the link it names. Replaying it once the link
+// is deleted reports a missing link, not a server fault.
+func TestCompleteReplayAfterLinkDeletion(t *testing.T) {
+	e := newShareEnv(t, Options{})
+	r := e.req("POST", "/api/admin/v1/uploads", `{"name":"gone.txt","size":1}`)
+	if r.status != 201 {
+		t.Fatal(string(r.body))
+	}
+	path := "/api/admin/v1/uploads/" + r.json()["id"].(string)
+	if r := e.req("PUT", path, "x", "Upload-Offset", "0"); r.status != 200 {
+		t.Fatal(string(r.body))
+	}
+	created := e.req("POST", path+"/complete", nil)
+	if created.status != 201 {
+		t.Fatal(string(created.body))
+	}
+	link := fmt.Sprintf("/api/admin/v1/links/%v", created.json()["id"])
+	if r := e.req("DELETE", link, nil); r.status != 204 {
+		t.Fatal(string(r.body))
+	}
+	if r := e.req("POST", path+"/complete", nil); r.status != 404 || r.code() != "not_found" {
+		t.Fatalf("replay after the link was deleted: %d %s", r.status, r.body)
+	}
+	// Undoing the deletion makes the receipt answer again.
+	if r := e.req("POST", link+"/restore", nil); r.status != 200 {
+		t.Fatal(string(r.body))
+	}
+	if r := e.req("POST", path+"/complete", nil); r.status != 200 || r.json()["id"] != created.json()["id"] {
+		t.Fatalf("replay after the link was restored: %d %s", r.status, r.body)
+	}
+}
+
 func TestChunkUploadBoundsCleanupAndFailure(t *testing.T) {
 	e := newShareEnv(t, Options{FilesDir: t.TempDir()})
 	if r := e.req("POST", "/api/admin/v1/uploads", `{"name":"x","size":99000001}`); r.code() != "file_too_large" {
