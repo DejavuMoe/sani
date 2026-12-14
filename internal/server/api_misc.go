@@ -8,7 +8,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,26 +52,6 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
 		"passwordFromEnv":     s.opt.PasswordFromEnv,
 		"timezone":            s.clicks.Location().String(),
 	})
-}
-
-// normalizeOrigin accepts "https://s.example.com" (optionally with a trailing
-// slash) and rejects anything with a path, query or fragment.
-func normalizeOrigin(raw string) (string, bool) {
-	raw = strings.TrimSuffix(strings.TrimSpace(raw), "/")
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
-		u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return "", false
-	}
-	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host), true
-}
-
-func hostname(origin string) string {
-	u, err := url.Parse(origin)
-	if err != nil {
-		return ""
-	}
-	return u.Hostname()
 }
 
 type tokenDTO struct {

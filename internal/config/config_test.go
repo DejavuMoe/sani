@@ -48,6 +48,28 @@ func TestOverrides(t *testing.T) {
 	}
 }
 
+func TestOrigin(t *testing.T) {
+	for _, tc := range []struct{ raw, origin, host string }{
+		{"https://s.example.com", "https://s.example.com", "s.example.com"},
+		{" \tHTTPS://S.Example.com:8443/\n", "https://s.example.com:8443", "s.example.com"},
+		{"http://[::1]:8080/", "http://[::1]:8080", "::1"},
+	} {
+		got, ok := Origin(tc.raw)
+		if !ok || got != tc.origin || Hostname(got) != tc.host {
+			t.Errorf("Origin(%q) = %q, %v on host %q; want %q on host %q", tc.raw, got, ok, Hostname(got), tc.origin, tc.host)
+		}
+	}
+	for _, raw := range []string{
+		"", "s.example.com", "//s.example.com", "ftp://s.example.com", "https://",
+		"https://s.example.com//", "https://s.example.com/path", "https://s.example.com?q=1",
+		"https://s.example.com#top", "https://user@s.example.com",
+	} {
+		if got, ok := Origin(raw); ok {
+			t.Errorf("Origin(%q) = %q; want it rejected", raw, got)
+		}
+	}
+}
+
 func TestFilesURL(t *testing.T) {
 	t.Setenv("SANI_BASE_URL", "https://s.example.com")
 	t.Setenv("SANI_FILES_URL", "https://F.example.com/")

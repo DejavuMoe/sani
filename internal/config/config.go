@@ -72,10 +72,12 @@ func envInt(key string, def, lo, hi int) (int, error) {
 	return n, nil
 }
 
-// origin accepts "https://s.example.com", optionally with a trailing slash,
-// and returns it lowercased.
-func origin(raw string) (string, bool) {
-	raw = strings.TrimSuffix(raw, "/")
+// Origin accepts "https://s.example.com", optionally with a trailing slash or
+// space around it, and returns it lowercased. Anything with a path, query,
+// fragment or user is rejected. The base URL saved from the dashboard follows
+// the same rule as SANI_BASE_URL.
+func Origin(raw string) (string, bool) {
+	raw = strings.TrimSuffix(strings.TrimSpace(raw), "/")
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
 		u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
@@ -111,14 +113,14 @@ func Load() (*Config, error) {
 	}
 
 	if b := env("SANI_BASE_URL", ""); b != "" {
-		if o, ok := origin(b); ok {
+		if o, ok := Origin(b); ok {
 			c.BaseURL = o
 		} else {
 			collect(fmt.Errorf("SANI_BASE_URL: expected an origin such as https://s.example.com, got %q", b))
 		}
 	}
 	if f := env("SANI_FILES_URL", ""); f != "" {
-		o, ok := origin(f)
+		o, ok := Origin(f)
 		switch {
 		case !ok:
 			collect(fmt.Errorf("SANI_FILES_URL: expected an origin such as https://f.example.com, got %q", f))
