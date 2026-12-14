@@ -520,7 +520,7 @@ Send raw bytes with `Content-Length` from 1 to 25,000,000 and `Upload-Offset` eq
 
 `POST /api/admin/v1/uploads/{id}/complete`
 
-After every byte is acknowledged, complete with an empty body. The server verifies the stored size, calculates SHA-256 and publishes one share atomically. Returns `201` with the link; retrying a retained completion receipt returns `200` with the same link. Incomplete uploads return `409 upload_incomplete`. No share is visible before completion. Validation/storage errors leave the pending upload retryable where storage permits.
+After every byte is acknowledged, complete with an empty body. The server verifies the stored size, calculates SHA-256 and publishes one share atomically. Returns `201` with the link. While the server retains the completion receipt, repeating the request returns `200` with the same link. If that link has been deleted, the retry returns `404 not_found`. Incomplete uploads return `409 upload_incomplete`. No share is visible before completion. Validation/storage errors leave the pending upload retryable where storage permits.
 
 `DELETE /api/admin/v1/uploads/{id}`
 

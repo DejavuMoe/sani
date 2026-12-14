@@ -231,7 +231,34 @@ test('an uploading file stays locked but can be canceled without losing its draf
     await expect(go).toHaveAttribute('aria-busy','true');await expect(go).toBeDisabled();await expect(go.locator('.spinner')).toHaveCount(0);
     await expect(go).toHaveText(/Uploading… \d+%/);
     expect(await go.locator('.text').evaluate(el => getComputedStyle(el).opacity)).toBe('1');
-    await panel.locator('.cancel-upload').click();
+    const cancel = panel.locator('.upload-actions .cancel-upload');
+    for (const width of [1280, 375]) {
+      await page.mouse.move(0, 0);
+      await page.setViewportSize({ width, height: 860 });
+      await expect(cancel).toBeVisible();
+      const style = await cancel.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const css = getComputedStyle(el);
+        const sample = document.createElement('span');
+        sample.style.cssText = 'color:var(--danger);background:var(--danger-soft)';
+        el.append(sample);
+        const { color, backgroundColor } = getComputedStyle(sample);
+        sample.remove();
+        return {
+          height: box.height, padding: parseFloat(css.paddingLeft), color, backgroundColor,
+          gap: el.closest('.composer')!.getBoundingClientRect().bottom - box.bottom,
+        };
+      });
+      expect(style.height).toBeGreaterThanOrEqual(width === 375 ? 44 : 32);
+      expect(style.padding).toBeGreaterThan(0);
+      expect(style.gap).toBeGreaterThan(0);
+      await expect(cancel).toHaveCSS('color', style.color);
+      await expect(cancel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await cancel.hover();
+      await expect(cancel).toHaveCSS('background-color', style.backgroundColor);
+      await expect(cancel).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    }
+    await cancel.click();
     await expect(panel.locator('.slug input')).toBeEnabled();
     await expect(panel).toContainText('cancel-me.txt');
   } finally { release(); }
