@@ -10,7 +10,7 @@
     <link rel="icon" href="/admin/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/admin/apple-touch-icon.png" />
     <link rel="manifest" href="/admin/manifest.webmanifest" />
-    <script>(function(){try{var d=document.documentElement,t=localStorage.getItem("sani.theme"),l=localStorage.getItem("sani.lang");if(t!=="light"&&t!=="dark")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";d.dataset.theme=t;if(!l)l=/^zh/i.test(navigator.language)?"zh":"en";d.lang=l==="zh"?"zh-CN":"en"}catch(e){}})()</script>
+    <script>(function(){try{var d=document.documentElement,t=localStorage.getItem("sani.theme"),l=localStorage.getItem("sani.lang");if(t!=="light"&&t!=="dark")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";d.dataset.theme=t;var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",t==="dark"?"#111113":"#f9f9fb");if(!l)l=/^zh/i.test(navigator.language)?"zh":"en";d.lang=l==="zh"?"zh-CN":"en"}catch(e){}})()</script>
   </head>
   <body>
     <div id="app"></div>

@@ -3,6 +3,7 @@
   import { api, ApiError, type MetadataProxyInput } from '../lib/api';
   import { errorText, t } from '../lib/i18n.svelte';
   import { session } from '../lib/session.svelte';
+  import { configSaves } from '../lib/settings-merge';
   import Button from './Button.svelte';
   import Segmented from './Segmented.svelte';
   import Switch from './Switch.svelte';
@@ -58,15 +59,22 @@
       ...(draft.password ? { password: draft.password } : !canKeepPassword ? { password: '' } : {}) };
   }
   async function save(e: SubmitEvent) {
-    e.preventDefault(); if (!validate() || modeLocked) return;
+    e.preventDefault(); if (formState.kind === 'saving' || !validate() || modeLocked) return;
     if (formState.kind === 'testing') formState.controller.abort();
+    // The reply carries the whole config; only the metadata part is this form's to set.
+    const ticket = configSaves.begin('metadata');
     formState = { kind: 'saving' };
     try {
-      session.config = await api.setConfig({ metaMode: draft.enabled ? proxy ? 'proxy' : 'direct' : 'off', ...(proxy && !proxyLocked ? { metaProxy: proxyInput() } : {}) });
+      const reply = await api.setConfig({ metaMode: draft.enabled ? proxy ? 'proxy' : 'direct' : 'off', ...(proxy && !proxyLocked ? { metaProxy: proxyInput() } : {}) });
+      const merged = ticket.merge(session.config, reply);
+      if (!merged) return;
+      session.config = merged;
       draft = initial(); saved = initial(); replacingPassword = false; showPassword = false;
       formState = { kind: 'saved' };
     } catch (err) {
-      formState = { kind: 'saveFailed', error: errorText(err instanceof ApiError ? err.code : 'unknown') };
+      if (ticket.current) formState = { kind: 'saveFailed', error: errorText(err instanceof ApiError ? err.code : 'unknown') };
+    } finally {
+      if (formState.kind === 'saving') formState = { kind: 'idle' };
     }
   }
   async function test() {

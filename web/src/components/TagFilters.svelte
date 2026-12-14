@@ -8,10 +8,13 @@
   import TagBadge from './TagBadge.svelte';
   let more = $state(false), query = $state('');
   const selected = $derived(links.tags.find(tag => tag.id === links.tag));
-  const filters = $derived<{ id: TagFilter; name: string; count: number; color?: TagColor }[]>([
+  const first = $derived(links.tags.slice(0,4));
+  // `extra` marks the third and fourth tag, which a phone leaves to More
+  // unless one of them is the filter in use.
+  const filters = $derived<{ id: TagFilter; name: string; count: number; color?: TagColor; extra?: boolean }[]>([
     { id: null, name: t('tags.all'), count: links.allCount },
-    ...links.tags.slice(0,4),
-    ...(selected && !links.tags.slice(0,4).some(tag=>tag.id===selected.id) ? [selected] : []),
+    ...first.map((tag, i) => ({ ...tag, extra: i >= 2 })),
+    ...(selected && !first.some(tag=>tag.id===selected.id) ? [selected] : []),
     { id: 'untagged', name: t('tags.untagged'), count: links.untaggedCount },
   ]);
 </script>
@@ -19,7 +22,7 @@
   <span class="tag-filter-label"><Icon name="tag" size={14} />{t('tags.label')}</span>
   {#if links.tagsLoaded}
     {#each filters as tag (tag.id ?? 'all')}
-      <button type="button" class="tag-filter" style:--tag-color={tag.color ? tagHex(tag.color) : undefined} aria-pressed={links.tag === tag.id} onclick={() => links.setTag(links.tag === tag.id ? null : tag.id)}>
+      <button type="button" class={['tag-filter', tag.extra && 'tag-filter-extra']} style:--tag-color={tag.color ? tagHex(tag.color) : undefined} aria-pressed={links.tag === tag.id} onclick={() => links.setTag(links.tag === tag.id ? null : tag.id)}>
         {#if tag.color}<span class="tag-dot" aria-hidden="true"></span>{/if}<span class="tag-name">{tag.name}</span><span class="tag-count">{tag.count}</span>
       </button>
     {/each}

@@ -5,7 +5,7 @@
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
 
-  let { value = $bindable(''), id, triggerClass = 'opt' }: { value?: string; id: string; triggerClass?: string } = $props();
+  let { value = $bindable(''), id }: { value?: string; id: string } = $props();
 
   let draft = $state('');
   let invalid = $state(false);
@@ -26,10 +26,10 @@
   }
 </script>
 
-<AccessPopover label={t('access.password')} triggerClass={[triggerClass, value && 'set'].filter(Boolean).join(' ')} {onopen}>
+<AccessPopover label={t('access.password')} triggerClass={value ? 'opt set' : 'opt'} {onopen}>
   {#snippet trigger()}
     <Icon name="lock" size={14} />
-    {#if value}<span class="code">{value}</span>{:else}{t('access.noPassword')}{/if}
+    {#if value}<span class="code value">{value}</span>{:else}{t('access.noPassword')}{/if}
   {/snippet}
   {#snippet children(close)}
     <!-- Not a form: this sits inside the composer's form, and Enter must not submit that. -->
@@ -76,6 +76,16 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
     letter-spacing: 0.04em;
+  }
+
+  /* A long password ends in an ellipsis on its button, like a custom
+   * expiry, so the button fits a phone; the field shows it whole. */
+  .value {
+    min-width: 0;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .body {

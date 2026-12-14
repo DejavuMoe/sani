@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { slide } from 'svelte/transition';
   import { prefersReducedMotion } from 'svelte/motion';
   import AppHeader from '../components/AppHeader.svelte';
@@ -19,6 +19,7 @@
   import { prefs, type ThemePref } from '../lib/prefs.svelte';
   import { router } from '../lib/router.svelte';
   import { session } from '../lib/session.svelte';
+  import { configSaves } from '../lib/settings-merge';
   import { settled } from '../lib/settled.svelte';
   import { capsLock } from '../lib/caps-lock';
   import { toasts } from '../lib/toast.svelte';
@@ -43,6 +44,17 @@
     return /^v\d+\.\d+\.\d+$/.test(version) ? `${repoUrl}/releases/tag/${version}` : repoUrl;
   }
 
+  /**
+   * A form locked for a save takes focus from the field or button that sent
+   * it. Once the form is usable again, focus goes back there, unless the
+   * person has moved on to something else meanwhile.
+   */
+  async function refocus(target: Element | null) {
+    await tick();
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (lost && target instanceof HTMLElement && target.isConnected && !target.matches(':disabled')) target.focus();
+  }
+
   // Short domain
   let baseUrl = $state(session.config?.baseUrlSource === 'setting' ? session.config.baseUrl : '');
   let baseState = $state<AsyncActionState>({ kind: 'idle' });
@@ -51,15 +63,26 @@
 
   async function saveBase(e: SubmitEvent) {
     e.preventDefault();
+    if (baseBusy) return;
+    const focused = document.activeElement;
+    const ticket = configSaves.begin('domain');
     baseState = { kind: 'busy' };
     try {
-      session.config = await api.setBaseUrl(baseUrl.trim() || null);
-      baseUrl = session.config.baseUrlSource === 'setting' ? session.config.baseUrl : '';
+      const reply = await api.setBaseUrl(baseUrl.trim() || null);
+      // Merged into the config as it is now, after the wait, not as it was
+      // sent; a newer save of the domain, from a later visit, decides it.
+      const merged = ticket.merge(session.config, reply);
+      if (!merged) return;
+      session.config = merged;
+      baseUrl = merged.baseUrlSource === 'setting' ? merged.baseUrl : '';
       baseState = { kind: 'saved' };
       toasts.success(t('settings.domainSaved'));
       links.load();
     } catch (err) {
-      baseState = { kind: 'error', message: errorText(err instanceof ApiError ? err.code : 'unknown') };
+      if (ticket.current) baseState = { kind: 'error', message: errorText(err instanceof ApiError ? err.code : 'unknown') };
+    } finally {
+      if (baseState.kind === 'busy') baseState = { kind: 'idle' };
+      void refocus(focused);
     }
   }
 
@@ -107,20 +130,32 @@
   function editDefaults() {
     defaultsState = { kind: 'idle' };
   }
+  /** Asking to save names what stops it now, not after a pause. */
+  function flushDefaults() {
+    for (const problem of Object.values(lengthProblem)) problem.flush();
+    maxFileProblem.flush();
+  }
+  // Enter in a field asks to save, but with Save disabled the form never
+  // submits, so an invalid value is named here.
+  function defaultsKeydown(e: KeyboardEvent) {
+    if (e.key === 'Enter' && !e.isComposing && !defaultsValid) flushDefaults();
+  }
   async function saveDefaults(e: SubmitEvent) {
     e.preventDefault();
-    if (!defaultsValid) {
-      // Enter in a field asks to save: name what stops it now, not after a pause.
-      for (const problem of Object.values(lengthProblem)) problem.flush();
-      maxFileProblem.flush();
-    }
+    if (!defaultsValid) flushDefaults();
     if (defaultsBusy || !defaultsValid || !defaultsChanged) return;
+    const ticket = configSaves.begin('defaults');
     defaultsState = { kind: 'busy' };
     try {
-      session.config = await api.setConfig(defaultsPatch);
+      const reply = await api.setConfig(defaultsPatch);
+      const merged = ticket.merge(session.config, reply);
+      if (!merged) return;
+      session.config = merged;
       defaultsState = { kind: 'saved' };
     } catch (err) {
-      defaultsState = { kind: 'error', message: errorText(err instanceof ApiError ? err.code : 'unknown') };
+      if (ticket.current) defaultsState = { kind: 'error', message: errorText(err instanceof ApiError ? err.code : 'unknown') };
+    } finally {
+      if (defaultsState.kind === 'busy') defaultsState = { kind: 'idle' };
     }
   }
   // Tokens
@@ -151,6 +186,7 @@
     e.preventDefault();
     if (tokens === null || tokensLoading || tokensFailed || tokenBusy) return;
     if (!tokenName.trim()) { tokenState = { kind: 'error', message: t('err.name_invalid') }; return; }
+    const focused = document.activeElement;
     tokenState = { kind: 'busy' };
     try {
       const tok = await api.createToken(tokenName.trim());
@@ -160,6 +196,8 @@
       tokenState = { kind: 'idle' };
     } catch (err) {
       tokenState = { kind: 'error', message: errorText(err instanceof ApiError ? err.code : 'unknown') };
+    } finally {
+      void refocus(focused);
     }
   }
 
@@ -202,7 +240,10 @@
   let fileInput = $state<HTMLInputElement>();
 
   async function importFile(file: File | undefined) {
-    if (!file) return;
+    // One import at a time: the file input is disabled meanwhile, and a drop
+    // on the area is turned away here.
+    if (!file || importing) return;
+    const focused = document.activeElement;
     importState = { kind: 'importing' };
     try {
       const result = await api.importLinks(await file.text());
@@ -216,6 +257,7 @@
       importState = { kind: 'error', message };
     } finally {
       if (fileInput) fileInput.value = '';
+      void refocus(focused);
     }
   }
 
@@ -240,7 +282,9 @@
 
   async function changePassword(e: SubmitEvent) {
     e.preventDefault();
+    if (pwBusy) return;
     if ([...next].length < 8) { pwState = { kind: 'error', message: t('err.password_short') }; return; }
+    const focused = document.activeElement;
     pwState = { kind: 'busy' };
     try {
       await api.changePassword(current, next);
@@ -249,6 +293,8 @@
       toasts.success(t('settings.passwordChanged'));
     } catch (err) {
       pwState = { kind: 'error', message: errorText(err instanceof ApiError ? err.code : 'unknown') };
+    } finally {
+      void refocus(focused);
     }
   }
 
@@ -307,17 +353,19 @@
         <p class="text">{t('settings.domainEnv', { url: config.baseUrl })}</p>
       {:else}
         <form novalidate class="inline-form" onsubmit={saveBase}>
-          <input
-            class="field mono"
-            bind:value={baseUrl}
-            placeholder={config?.requestOrigin ?? location.origin}
-            inputmode="url"
-            autocomplete="off"
-            spellcheck="false"
-            aria-label={t('settings.domain')}
-            aria-invalid={!!baseError || undefined}
-          />
-          <Button type="submit" loading={baseBusy}>{t('act.save')}</Button>
+          <fieldset class="form-lock" disabled={baseBusy}>
+            <input
+              class="field mono"
+              bind:value={baseUrl}
+              placeholder={config?.requestOrigin ?? location.origin}
+              inputmode="url"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label={t('settings.domain')}
+              aria-invalid={!!baseError || undefined}
+            />
+            <Button type="submit" loading={baseBusy}>{t('act.save')}</Button>
+          </fieldset>
         </form>
         {#if baseError}
           <p class="error-text">{baseError}</p>
@@ -342,7 +390,7 @@
               <label id={'default-' + key + '-label'} for={'default-' + key}>{t(label)}</label>
               <p class="hint" id={'default-' + key + '-default'}>{t('settings.lengthDefault', { n: fallback })}{#if locked(key)}<span class="env-lock"><Icon name="lock" size={12} />{t('settings.envLocked')}</span>{/if}</p>
             </div>
-            <UnitInput id={'default-' + key} aria-labelledby={'default-' + key + '-label'} unit={t('settings.lengthUnit')} bind:value={lengths[key]} disabled={locked(key)} aria-invalid={problem.current} onblur={() => problem.flush()} aria-describedby={'default-' + key + '-default default-' + key + '-help'} />
+            <UnitInput id={'default-' + key} aria-labelledby={'default-' + key + '-label'} unit={t('settings.lengthUnit')} bind:value={lengths[key]} disabled={locked(key)} aria-invalid={problem.current} onblur={() => problem.flush()} onkeydown={defaultsKeydown} aria-describedby={'default-' + key + '-default default-' + key + '-help'} />
             <div id={'default-' + key + '-help'} class="length-example">
               {#if valid}
                 <span>{t('settings.slugExample')}</span><code>/{prefix}{(key === 'slugLength' && !excludeConfusable ? 'k0mi9p1o2r6h8q3t' : 'k7mx9p4w2r6h8q3t').repeat(2).slice(0, num(lengths[key]))}</code>
@@ -355,7 +403,7 @@
       </fieldset>
       {#if shortShare}<p class="hint short-help">{t('settings.shortShareHint')}</p>{/if}
       <div class="setting"><div><label for="default-exclude">{t('settings.exclude')}</label><p class="hint">{t('settings.excludeHint')}</p>{#if locked('excludeConfusable')}<p class="hint env-lock"><Icon name="lock" size={12} />{t('settings.envLocked')}</p>{/if}</div><Switch id="default-exclude" label={t('settings.exclude')} checked={excludeConfusable} onchange={v => { excludeConfusable = v; editDefaults(); }} disabled={locked('excludeConfusable') || defaultsBusy} /></div>
-      <div class="setting"><div><label id="default-max-file-label" for="default-max-file">{t('settings.maxFile')}</label><p class="hint" id="default-max-file-help">{t('settings.maxFileHint')}{#if locked('maxFileSize')}<span class="env-lock"><Icon name="lock" size={12} />{t('settings.envLocked')}</span>{/if}</p></div><UnitInput id="default-max-file" aria-labelledby="default-max-file-label" unit="MB" bind:value={maxFileMB} disabled={locked('maxFileSize') || defaultsBusy} aria-invalid={maxFileProblem.current} onblur={() => maxFileProblem.flush()} aria-describedby={maxFileProblem.current ? 'default-max-file-help default-max-file-error' : 'default-max-file-help'} /></div>
+      <div class="setting"><div><label id="default-max-file-label" for="default-max-file">{t('settings.maxFile')}</label><p class="hint" id="default-max-file-help">{t('settings.maxFileHint')}{#if locked('maxFileSize')}<span class="env-lock"><Icon name="lock" size={12} />{t('settings.envLocked')}</span>{/if}</p></div><UnitInput id="default-max-file" aria-labelledby="default-max-file-label" unit="MB" bind:value={maxFileMB} disabled={locked('maxFileSize') || defaultsBusy} aria-invalid={maxFileProblem.current} onblur={() => maxFileProblem.flush()} onkeydown={defaultsKeydown} aria-describedby={maxFileProblem.current ? 'default-max-file-help default-max-file-error' : 'default-max-file-help'} /></div>
       {#if maxFileProblem.current}<p id="default-max-file-error" class="error-text" role="alert">{t('settings.maxFileInvalid')}</p>{/if}
       <div class="settings-save">
         <Button type="submit" loading={defaultsBusy} disabled={!defaultsValid || !defaultsChanged}>{t(defaultsError ? 'settings.retrySave' : 'act.save')}</Button>
@@ -376,15 +424,17 @@
     </header>
     <div class="body">
       <form novalidate class="inline-form" onsubmit={createToken}>
-        <input
-          class="field"
-          bind:value={tokenName}
-          placeholder={t('settings.tokenNamePlaceholder')}
-          maxlength="60"
-          aria-label={t('settings.tokenName')}
-          aria-invalid={!!tokenError || undefined}
-        />
-        <Button type="submit" icon="plus" loading={tokenBusy} disabled={tokens === null || tokensLoading || tokensFailed}>{t('settings.tokenCreate')}</Button>
+        <fieldset class="form-lock" disabled={tokenBusy}>
+          <input
+            class="field"
+            bind:value={tokenName}
+            placeholder={t('settings.tokenNamePlaceholder')}
+            maxlength="60"
+            aria-label={t('settings.tokenName')}
+            aria-invalid={!!tokenError || undefined}
+          />
+          <Button type="submit" icon="plus" loading={tokenBusy} disabled={tokens === null || tokensLoading || tokensFailed}>{t('settings.tokenCreate')}</Button>
+        </fieldset>
       </form>
       {#if tokenError}<p class="error-text">{tokenError}</p>{/if}
 
@@ -501,6 +551,7 @@
             class="sr-only"
             type="file"
             accept=".json,.csv,application/json,text/csv"
+            disabled={importing}
             onchange={(e) => importFile(e.currentTarget.files?.[0])}
           />
           <Icon name="upload" />
@@ -537,23 +588,25 @@
         <p class="text">{t('settings.passwordEnv')}</p>
       {:else}
         <form novalidate class="password" onsubmit={changePassword}>
-          <h3>{t('settings.passwordChange')}</h3>
-          <input class="sr-only" type="text" autocomplete="username" value="sani" readonly tabindex="-1" aria-hidden="true" />
-          <div class="pw-grid">
-            <label>
-              <span class="label">{t('settings.passwordCurrent')}</span>
-              <input class="field" type="password" autocomplete="current-password" bind:value={current} use:capsLock={(on) => (caps = on)} oninput={editPassword} aria-describedby={caps ? 'password-caps' : undefined} />
-            </label>
-            <label>
-              <span class="label">{t('settings.passwordNew')}</span>
-              <input class="field" type="password" autocomplete="new-password" bind:value={next} use:capsLock={(on) => (caps = on)} oninput={editPassword} aria-describedby={caps ? 'password-caps' : undefined} />
-            </label>
-          </div>
-          {#if caps}<p class="caps-lock" id="password-caps" role="status"><Icon name="alert" size={14} />{t('auth.capsLock')}</p>{/if}
-          {#if pwError}<p class="error-text">{pwError}</p>{/if}
-          <div class="actions">
-            <Button type="submit" loading={pwBusy} disabled={!current || !next}>{t('settings.passwordChange')}</Button>
-          </div>
+          <fieldset class="form-lock" disabled={pwBusy}>
+            <h3>{t('settings.passwordChange')}</h3>
+            <input class="sr-only" type="text" autocomplete="username" value="sani" readonly tabindex="-1" aria-hidden="true" />
+            <div class="pw-grid">
+              <label>
+                <span class="label">{t('settings.passwordCurrent')}</span>
+                <input class="field" type="password" autocomplete="current-password" bind:value={current} use:capsLock={(on) => (caps = on)} oninput={editPassword} aria-describedby={caps ? 'password-caps' : undefined} />
+              </label>
+              <label>
+                <span class="label">{t('settings.passwordNew')}</span>
+                <input class="field" type="password" autocomplete="new-password" bind:value={next} use:capsLock={(on) => (caps = on)} oninput={editPassword} aria-describedby={caps ? 'password-caps' : undefined} />
+              </label>
+            </div>
+            {#if caps}<p class="caps-lock" id="password-caps" role="status"><Icon name="alert" size={14} />{t('auth.capsLock')}</p>{/if}
+            {#if pwError}<p class="error-text">{pwError}</p>{/if}
+            <div class="actions">
+              <Button type="submit" loading={pwBusy} disabled={!current || !next}>{t('settings.passwordChange')}</Button>
+            </div>
+          </fieldset>
         </form>
       {/if}
       <div class="actions spaced">
@@ -677,6 +730,11 @@
   }
 
   .inline-form { --control-size: var(--control-field); }
+
+  /* A lock while a form saves, not a box: its fields lay out as before. */
+  .form-lock {
+    display: contents;
+  }
 
   .inline-form .field {
     min-width: 0;

@@ -4,7 +4,13 @@
 
   let { host, iconHost, icon, size = 16 }: { host: string; iconHost: string; icon: boolean; size?: number } = $props();
 
-  let failed = $state(false);
+  // A failed icon falls back to the letter until the host or the icon flag
+  // changes (an edited link), which earns the new address its own try.
+  let failed = $derived.by(() => {
+    void iconHost;
+    void icon;
+    return false;
+  });
   const letter = $derived(([...host.replace(/^www\./, '')][0] ?? '').toUpperCase());
 </script>
 
