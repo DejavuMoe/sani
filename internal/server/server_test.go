@@ -895,6 +895,12 @@ func TestReferrerHost(t *testing.T) {
 		"https://user:pw@host.com/":      "host.com",
 		"not a url":                      "",
 		"https://exa mple.com/":          "",
+		// An uppercase letter must not end the check of what follows it.
+		"https://Exa mple.com/":     "",
+		"https://Evil host <b>x!/":  "",
+		"https://Exämple.com/":      "",
+		"https://EXAMPLE.COM:8443/": "example.com",
+		"https://[2001:DB8::1]/":    "[2001:db8::1]",
 	}
 	for in, want := range cases {
 		if got := referrerHost(in); got != want {
