@@ -50,6 +50,19 @@ func (s *Server) rawURL(l *store.Link) string {
 	return u
 }
 
+// originHost returns the host[:port] of an origin the way browsers send it
+// in Host: without the scheme's default port.
+func originHost(origin string) string {
+	scheme, host, _ := strings.Cut(origin, "://")
+	switch strings.ToLower(scheme) {
+	case "https":
+		return strings.TrimSuffix(host, ":443")
+	case "http":
+		return strings.TrimSuffix(host, ":80")
+	}
+	return host
+}
+
 func (s *Server) onFilesOrigin(r *http.Request) bool {
 	host := r.Host
 	if s.opt.TrustProxy {
@@ -61,8 +74,12 @@ func (s *Server) onFilesOrigin(r *http.Request) bool {
 		return true
 	}
 	// "f.example.com:443" names the same origin as "https://f.example.com".
-	h, port, ok := strings.Cut(host, ":")
-	return ok && (port == "443" || port == "80") && strings.EqualFold(h, s.filesHost)
+	// A proxy may have ended TLS, so either default port stands for none.
+	h, ok := strings.CutSuffix(host, ":443")
+	if !ok {
+		h, ok = strings.CutSuffix(host, ":80")
+	}
+	return ok && strings.EqualFold(h, s.filesHost)
 }
 
 // applyOptions copies the settings every kind of link shares from p into a

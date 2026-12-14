@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -276,6 +277,57 @@ func TestFilesOriginServesOnlyShares(t *testing.T) {
 	}
 	if r := e.req("PATCH", "/api/admin/v1/config", map[string]any{"baseUrl": "https://files.test"}); r.code() != "base_url_invalid" {
 		t.Errorf("base URL on the files host: %s", r.code())
+	}
+}
+
+// Browsers leave a scheme's default port out of Host, so a files origin that
+// is configured with one must still be recognized without it.
+func TestFilesOriginDefaultPort(t *testing.T) {
+	envs := map[string]*env{}
+	serving := func(filesURL string) *env {
+		if envs[filesURL] == nil {
+			envs[filesURL] = newEnv(t, Options{FilesURL: filesURL, FilesDir: t.TempDir()})
+		}
+		return envs[filesURL]
+	}
+	for _, tc := range []struct {
+		filesURL, host string
+		want           bool
+	}{
+		{"https://files.test:443", "files.test", true},
+		{"https://files.test:443", "files.test:443", true},
+		{"http://files.test:80", "files.test", true},
+		{"http://files.test:80", "files.test:80", true},
+		{"https://FILES.test:443", "Files.Test", true},
+		{"https://files.test", "files.test:443", true},
+		{"http://[::1]:80", "[::1]", true},
+		{"http://[::1]", "[::1]:80", true},
+		// Any other port is part of the origin.
+		{"https://files.test:8443", "files.test:8443", true},
+		{"https://files.test:8443", "files.test", false},
+		{"https://files.test:443", "files.test:8443", false},
+		// 443 is not the default port of http, nor 80 of https.
+		{"http://files.test:443", "files.test:443", true},
+		{"http://files.test:443", "files.test", false},
+		{"https://files.test:80", "files.test:80", true},
+		{"https://files.test:80", "files.test", false},
+		{"https://files.test:443", "other.test", false},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Host = tc.host
+		if got := serving(tc.filesURL).srv.onFilesOrigin(r); got != tc.want {
+			t.Errorf("files origin %s, Host %s: %t, want %t", tc.filesURL, tc.host, got, tc.want)
+		}
+	}
+
+	// A share's bytes are served there instead of being refused as a short link.
+	for _, filesURL := range []string{"https://files.test:443", "http://files.test:80"} {
+		e := serving(filesURL)
+		e.signIn()
+		l := e.req("POST", "/api/admin/v1/texts", map[string]any{"text": "raw bytes"}).json()
+		if r := e.files("GET", "/"+l["slug"].(string)); r.status != 200 || string(r.body) != "raw bytes" {
+			t.Errorf("files origin %s, Host %s: raw text = %d %.80q", filesURL, filesHost, r.status, r.body)
+		}
 	}
 }
 
