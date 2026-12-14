@@ -334,6 +334,11 @@ func TestSlowAndTruncatedChunkDoesNotBlockOtherUploads(t *testing.T) {
 	busy := e.req("DELETE", "/api/admin/v1/uploads/"+id, nil)
 	e.srv.expireUploads(time.Now().Add(2 * time.Hour))
 	// The inactive other session expired; create another and transfer while the first waits.
+	if r := e.req("PUT", "/api/admin/v1/uploads/"+other, "b", "Upload-Offset", "0"); r.status != 404 || r.code() != "upload_not_found" {
+		close(release) // or the held chunk would keep the server from shutting down
+		<-done
+		t.Fatalf("an expired upload still takes chunks: %d %s", r.status, r.body)
+	}
 	other = e.req("POST", "/api/admin/v1/uploads", `{"name":"two","size":1}`).json()["id"].(string)
 	second := e.req("PUT", "/api/admin/v1/uploads/"+other, "b", "Upload-Offset", "0")
 	close(release)
