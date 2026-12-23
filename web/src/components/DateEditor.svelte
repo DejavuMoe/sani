@@ -254,13 +254,13 @@
   .calendar { display: grid; grid-template-columns: repeat(7,1fr); gap: 2px; }
   .calendar > span { text-align: center; font-size: 12px; color: var(--text-3); padding: 5px 0; }
   .calendar button { position: relative; height: 32px; border-radius: var(--radius-xs); font-size: 12px; font-variant-numeric: tabular-nums; }
-  .calendar button:hover:not(:disabled) { background: var(--surface-2); }
-  :global([data-theme='dark']) .calendar button:hover:not(:disabled) { background: var(--surface-3); }
+  .calendar button:hover:not(:disabled, [aria-pressed='true']) { background: var(--surface-2); }
+  :global([data-theme='dark']) .calendar button:hover:not(:disabled, [aria-pressed='true']) { background: var(--surface-3); }
   .calendar button:focus-visible { outline-offset: -2px; }
   .calendar .outside { color: var(--text-2); }
   .calendar button:disabled { color: var(--text-4); cursor: default; }
   .calendar button[aria-current='date']::after { content: ''; position: absolute; left: 50%; bottom: 4px; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); transform: translateX(-50%); }
-  .calendar button[aria-pressed='true'], .calendar button[aria-pressed='true']:hover { background: var(--accent-soft); color: var(--accent); box-shadow: var(--hair-shadow), inset 0 0 0 0.5px var(--accent-line); }
+  .calendar button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); box-shadow: var(--hair-shadow), inset 0 0 0 0.5px var(--accent-line); }
   .foot { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: 4px -4px 0; padding-top: 8px; --hbt: var(--line); }
   .time-entry { position: relative; min-width: 0; }
   .time-entry > input { padding-right: 34px; font-variant-numeric: tabular-nums; }

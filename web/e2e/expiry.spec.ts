@@ -277,6 +277,14 @@ test('the calendar works from the keyboard, follows typed dates and stays in the
   await time.fill('25:00'); await expect(pop.getByRole('alert')).toHaveText('That date or time isn’t valid');
 
   await time.fill('08:30'); await date.fill('2027-01-05');
+  // The chosen day keeps its highlight under the pointer, in dark too.
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  const chosen = day('January 5, 2027'), fill = () => chosen.evaluate(el => getComputedStyle(el).backgroundColor);
+  const highlight = await fill();
+  await chosen.hover(); expect(await fill()).toBe(highlight);
+  await day('January 6, 2027').hover();
+  expect(await day('January 6, 2027').evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+
   await day('January 5, 2027').focus(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('Enter');
   await expect(pop).toHaveCount(0); await expect(trigger).toBeFocused();
   await expect(trigger).toHaveText(/Until Jan 6, 2027, 08:30\sAM/);
