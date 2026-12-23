@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { fromISO, normalizeDate, normalizeTime, sameExpiry, toISO, toLocalInput, validLocalExpiry } from './expiry';
+import { i18n } from './i18n.svelte';
+import { customStart, expiryLabel, fromISO, normalizeDate, normalizeTime, presetEnd, sameExpiry, toISO, toLocalInput, validLocalExpiry } from './expiry';
 
 describe('expiry', () => {
   it('rejects malformed, rolled-over and past local dates before applying them', () => {
@@ -24,6 +25,31 @@ describe('expiry', () => {
     expect(e).toEqual({ at: toLocalInput(d) });
     expect(toISO(e)).toBe(d.toISOString());
     expect(sameExpiry(fromISO(null), { preset: 'never' })).toBe(true);
+  });
+});
+
+describe('the custom time editor starts from what is set', () => {
+  const now = +new Date(2026, 11, 31, 22, 19, 40);
+
+  it('offers this hour tomorrow when nothing is set', () => {
+    expect(customStart({ preset: 'never' }, now)).toBe('2027-01-01T22:00');
+  });
+
+  it('continues from the end of the chosen preset', () => {
+    expect(customStart({ preset: '1h' }, now)).toBe('2026-12-31T23:19');
+    expect(customStart({ preset: '7d' }, now)).toBe('2027-01-07T22:19');
+    expect(presetEnd('never', now)).toBeNull();
+  });
+
+  it('keeps a coming time and replaces one that has passed', () => {
+    expect(customStart({ at: '2032-02-29T09:07' }, now)).toBe('2032-02-29T09:07');
+    expect(customStart({ at: '2026-12-01T09:07' }, now)).toBe('2027-01-01T22:00');
+  });
+
+  it('labels a preset as time from now', () => {
+    i18n.lang = 'zh';
+    expect(expiryLabel({ preset: 'never' })).toBe('不过期');
+    expect(expiryLabel({ preset: '7d' })).toBe('7 天后');
   });
 });
 

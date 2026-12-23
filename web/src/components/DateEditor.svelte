@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { clock } from '../lib/clock.svelte';
-  import { i18n, t } from '../lib/i18n.svelte';
+  import { formatUntil, i18n, t } from '../lib/i18n.svelte';
   import { normalizeDate, normalizeTime, toLocalInput, validLocalExpiry } from '../lib/expiry';
   import { settled } from '../lib/settled.svelte';
   import Button from './Button.svelte';
@@ -80,10 +80,79 @@
       if (target) { e.preventDefault(); e.stopPropagation(); target.focus(); }
     }
   }
-  let month = $state(untrack(() => {
-    const d = new Date(value);
-    return Number.isNaN(+d) ? new Date(new Date().getFullYear(), new Date().getMonth(), 1) : new Date(d.getFullYear(), d.getMonth(), 1);
+
+  /* The calendar: six weeks in every month, so its buttons and the fields
+   * below never move. Days are "YYYY-MM-DD" keys, which sort as dates; noon
+   * keeps day arithmetic clear of daylight-saving changes. */
+  const keyOf = (d: Date) => toLocalInput(d).slice(0, 10);
+  const monthOf = (key: string) => new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1);
+  const today = $derived(keyOf(new Date(clock.now)));
+  const chosen = $derived(normalizeDate(date));
+  let month = $state(untrack(() => monthOf(value)));
+  let cursor = $state<string | null>(null);
+  let grid: HTMLDivElement;
+  let nextButton = $state<HTMLButtonElement>();
+  const atStart = $derived(+month <= +monthOf(today));
+  const cells = $derived(Array.from({ length: 42 }, (_, i) => {
+    const d = new Date(month.getFullYear(), month.getMonth(), 1 - ((month.getDay() + 6) % 7) + i, 12);
+    return { key: keyOf(d), n: d.getDate(), outside: d.getMonth() !== month.getMonth(), label: d.toLocaleDateString(i18n.locale, { dateStyle: 'long' }) };
   }));
+  // One Tab stop for the whole grid; arrow keys move within it.
+  const tabStop = $derived.by(() => {
+    const open = cells.filter((c) => c.key >= today);
+    return (open.find((c) => c.key === cursor) ?? open.find((c) => c.key === chosen) ?? open.find((c) => !c.outside) ?? open[0])?.key;
+  });
+
+  function move(n: number) {
+    month = new Date(month.getFullYear(), month.getMonth() + n, 1);
+    // The previous-month button is about to be disabled; don't drop focus with it.
+    if (atStart && n < 0) nextButton?.focus();
+  }
+
+  async function focusDay(key: string) {
+    cursor = key;
+    month = monthOf(key);
+    await tick();
+    grid?.querySelector<HTMLElement>(`[data-day="${key}"]`)?.focus();
+  }
+
+  function pick(key: string) {
+    date = key;
+    void focusDay(key);
+  }
+
+  /** The calendar follows a typed date as soon as it reads as one. */
+  function follow(e: Event) {
+    const key = normalizeDate((e.currentTarget as HTMLInputElement).value);
+    if (!validLocalExpiry(`${key}T12:00`, -Infinity)) return;
+    cursor = null;
+    month = monthOf(key < today ? today : key);
+  }
+
+  function gridKeys(e: KeyboardEvent) {
+    const from = (e.target as HTMLElement).dataset.day;
+    if (!from || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Enter') {
+      // Space only picks the day; Enter also applies it, as in the fields.
+      date = cursor = from;
+      applyOnEnter(e);
+      return;
+    }
+    const [y, m, d] = from.split('-').map(Number);
+    const weekday = (new Date(y, m - 1, d, 12).getDay() + 6) % 7;
+    const days: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7, Home: -weekday, End: 6 - weekday };
+    const months: Record<string, number> = { PageUp: e.shiftKey ? -12 : -1, PageDown: e.shiftKey ? 12 : 1 };
+    let to: Date;
+    if (e.key in days) to = new Date(y, m - 1, d + days[e.key], 12);
+    else if (e.key in months) {
+      const n = m - 1 + months[e.key];
+      to = new Date(y, n, Math.min(d, new Date(y, n + 1, 0).getDate()), 12);
+    } else return;
+    e.preventDefault(); e.stopPropagation();
+    const key = keyOf(to);
+    void focusDay(key < today ? today : key);
+  }
+
   const candidate = $derived(`${normalizeDate(date)}T${normalizeTime(time)}`);
   const valid = $derived(validLocalExpiry(candidate, clock.now));
   // Apply is disabled at once; the message waits for a pause or for focus to leave.
@@ -99,15 +168,15 @@
     });
     problem.flush();
   }
-  const first = $derived((month.getDay() + 6) % 7);
-  const days = $derived(new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate());
-  function dateFor(n: number) { return toLocalInput(new Date(month.getFullYear(), month.getMonth(), n, 12)).slice(0,10); }
-  function move(n: number) { month = new Date(month.getFullYear(), month.getMonth() + n, 1); }
+  const past = $derived(!valid && validLocalExpiry(candidate, -Infinity));
+  /** The offset on that day, which daylight saving can change. */
+  const zone = $derived(
+    new Intl.DateTimeFormat(i18n.locale, { timeZoneName: 'shortOffset' })
+      .formatToParts(valid ? new Date(candidate) : new Date(clock.now))
+      .find((part) => part.type === 'timeZoneName')?.value ?? '',
+  );
   function apply() {
-    if (!validLocalExpiry(candidate, Date.now())) return;
-    const selected = new Date(candidate);
-    month = new Date(selected.getFullYear(), selected.getMonth(), 1);
-    onchange(candidate);
+    if (validLocalExpiry(candidate, Date.now())) onchange(candidate);
   }
   function applyOnEnter(e: KeyboardEvent) {
     if (e.key !== 'Enter') return;
@@ -119,16 +188,28 @@
 </script>
 
 <div class="date-editor">
-  <div class="calendar-head"><Button size="sm" icon="chevronLeft" aria-label={t('calendar.previous')} onclick={() => move(-1)} /><span>{month.toLocaleDateString(i18n.lang === 'zh' ? 'zh-CN' : 'en', { year: 'numeric', month: 'long' })}</span><Button size="sm" icon="chevronRight" aria-label={t('calendar.next')} onclick={() => move(1)} /></div>
-  <div class="calendar" role="group" aria-label={t('calendar.choose')}>
+  <div class="calendar-head"><Button size="sm" icon="chevronLeft" aria-label={t('calendar.previous')} disabled={atStart} onclick={() => move(-1)} /><span aria-live="polite">{month.toLocaleDateString(i18n.lang === 'zh' ? 'zh-CN' : 'en', { year: 'numeric', month: 'long' })}</span><Button bind:el={nextButton} size="sm" icon="chevronRight" aria-label={t('calendar.next')} onclick={() => move(1)} /></div>
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div class="calendar" role="group" aria-label={t('calendar.choose')} bind:this={grid} onkeydown={gridKeys}>
     {#each (i18n.lang === 'zh' ? ['一', '二', '三', '四', '五', '六', '日'] : ['M', 'T', 'W', 'T', 'F', 'S', 'S']) as day}<span aria-hidden="true">{day}</span>{/each}
-    {#each Array(first) as _}<span aria-hidden="true"></span>{/each}
-    {#each Array(days) as _, i}<button type="button" aria-label={new Date(month.getFullYear(), month.getMonth(), i+1).toLocaleDateString(i18n.locale, {dateStyle: 'long'})} aria-pressed={normalizeDate(date) === dateFor(i+1)} onclick={() => date = dateFor(i+1)}>{i+1}</button>{/each}
+    {#each cells as cell}
+      <button
+        type="button"
+        class={[cell.outside && 'outside']}
+        data-day={cell.key}
+        data-autofocus={cell.key === tabStop || undefined}
+        tabindex={cell.key === tabStop ? 0 : -1}
+        disabled={cell.key < today}
+        aria-label={cell.label}
+        aria-pressed={cell.key === chosen}
+        aria-current={cell.key === today ? 'date' : undefined}
+        onclick={() => pick(cell.key)}>{cell.n}</button>
+    {/each}
   </div>
   <div class="date-fields">
-    <div class="input"><label for="{id}-date">{t('calendar.date')}</label><input id="{id}-date" class="field" placeholder="YYYY-MM-DD" bind:value={date} onkeydown={applyOnEnter} onblur={tidy} aria-invalid={problem.current || undefined} aria-describedby={problem.current ? `${id}-error` : undefined} /></div>
+    <div class="input"><label for="{id}-date">{t('calendar.date')}</label><input id="{id}-date" class="field" placeholder="YYYY-MM-DD" inputmode="numeric" autocomplete="off" bind:value={date} oninput={follow} onkeydown={applyOnEnter} onblur={tidy} aria-invalid={problem.current || undefined} aria-describedby="{id}-note" /></div>
     <div class="input"><label for="{id}-time">{t('calendar.time')}</label><div class="time-entry" bind:this={timeEntry}>
-      <input id="{id}-time" class="field" placeholder="HH:mm" bind:value={time} onkeydown={applyOnEnter} onblur={tidy} aria-invalid={problem.current || undefined} aria-describedby={problem.current ? `${id}-error` : undefined} />
+      <input id="{id}-time" class="field" placeholder="HH:mm" inputmode="numeric" autocomplete="off" bind:value={time} onkeydown={applyOnEnter} onblur={tidy} aria-invalid={problem.current || undefined} aria-describedby="{id}-note" />
       <Menu triggerClass="time-trigger" label={t('calendar.chooseTime')} minWidth={224} align="end">
         {#snippet button()}<Icon name="clock" size={14} />{/snippet}
         {#snippet children(close)}
@@ -152,8 +233,12 @@
       </Menu>
     </div></div>
   </div>
-  {#if problem.current}<p id="{id}-error" class="error-text" role="alert">{t('calendar.invalid')}</p>{/if}
-  <p class="hint">{t('calendar.zone')}</p>
+  <!-- One line, whatever it says: the buttons below must not move under a press. -->
+  {#if problem.current}
+    <p id="{id}-note" class="error-text" role="alert">{t(past ? 'calendar.past' : 'calendar.invalid')}</p>
+  {:else}
+    <p id="{id}-note" class="hint">{valid ? t('calendar.summary', { when: formatUntil(+new Date(candidate), clock.now), zone }) : t('calendar.zone', { zone })}</p>
+  {/if}
   <div class="foot"><Button size="sm" variant="ghost" onclick={oncancel}>{t('act.cancel')}</Button><Button size="sm" variant="primary" disabled={!valid} onclick={apply}>{t('calendar.apply')}</Button></div>
 </div>
 
@@ -164,13 +249,18 @@
   .input { display: grid; gap: 7px; min-width: 0; }
   label { font-size: 13px; color: var(--text-2); }
   .field { width: 100%; min-width: 0; }
-  .hint, .error-text { font-size: 12px; }
+  .hint, .error-text { margin: 0; font-variant-numeric: tabular-nums; }
   .calendar-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
   .calendar { display: grid; grid-template-columns: repeat(7,1fr); gap: 2px; }
   .calendar > span { text-align: center; font-size: 12px; color: var(--text-3); padding: 5px 0; }
-  .calendar button { min-height: 32px; border-radius: var(--radius-xs); aspect-ratio: 1; font-size: 12px; }
-  .calendar button:hover { background: var(--surface-2); }
-  .calendar button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); box-shadow: var(--hair-shadow), inset 0 0 0 0.5px var(--accent-line); }
+  .calendar button { position: relative; height: 32px; border-radius: var(--radius-xs); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .calendar button:hover:not(:disabled) { background: var(--surface-2); }
+  :global([data-theme='dark']) .calendar button:hover:not(:disabled) { background: var(--surface-3); }
+  .calendar button:focus-visible { outline-offset: -2px; }
+  .calendar .outside { color: var(--text-2); }
+  .calendar button:disabled { color: var(--text-4); cursor: default; }
+  .calendar button[aria-current='date']::after { content: ''; position: absolute; left: 50%; bottom: 4px; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); transform: translateX(-50%); }
+  .calendar button[aria-pressed='true'], .calendar button[aria-pressed='true']:hover { background: var(--accent-soft); color: var(--accent); box-shadow: var(--hair-shadow), inset 0 0 0 0.5px var(--accent-line); }
   .foot { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: 4px -4px 0; padding-top: 8px; --hbt: var(--line); }
   .time-entry { position: relative; min-width: 0; }
   .time-entry > input { padding-right: 34px; font-variant-numeric: tabular-nums; }
@@ -199,6 +289,6 @@
       height: max(100%, 44px);
       transform: translate(-50%, -50%);
     }
-    .calendar button { min-height: 36px; }
+    .calendar button { height: 38px; }
   }
 </style>

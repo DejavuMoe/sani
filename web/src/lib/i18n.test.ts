@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { formatCompact, formatRelative, i18n, t } from './i18n.svelte';
+import { formatCompact, formatRelative, formatUntil, i18n, t } from './i18n.svelte';
 
 afterEach(() => {
   i18n.lang = 'zh';
@@ -30,6 +30,24 @@ describe('formatRelative', () => {
     i18n.lang = 'en';
     const old = '2026-07-01T08:00:00Z';
     expect(formatRelative(old, Date.parse('2026-09-28T12:00:00Z'))).toMatch(/Jul/);
+  });
+});
+
+describe('formatUntil', () => {
+  const min = 60_000, hour = 60 * min, day = 24 * hour;
+
+  it.each([
+    [20_000, '1 分钟后', 'in 1 minute'],
+    [45 * min, '45 分钟后', 'in 45 minutes'],
+    [23.7 * hour, '24 小时后', 'in 24 hours'],
+    [7 * day, '7 天后', 'in 7 days'],
+    [90 * day, '3 个月后', 'in 3 months'],
+    [5 * 365.25 * day, '5 年后', 'in 5 years'],
+  ])('describes %d ms ahead', (ms, zh, en) => {
+    i18n.lang = 'zh';
+    expect(formatUntil(ms, 0)).toBe(zh);
+    i18n.lang = 'en';
+    expect(formatUntil(ms, 0)).toBe(en);
   });
 });
 

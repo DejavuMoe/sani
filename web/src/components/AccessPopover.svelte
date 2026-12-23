@@ -4,6 +4,9 @@
    * role="dialog": it holds a field, so focus goes to the field, Enter
    * confirms and Escape or an outside click closes it.
    *
+   * A field is selected on opening; content that starts elsewhere marks that
+   * control with `data-autofocus`.
+   *
    * Without `trigger`, the caller opens it with `show()` and `anchor`
    * names the control it hangs from (the expiry menu's custom time).
    */
@@ -18,6 +21,7 @@
     triggerClass = '',
     popClass = '',
     width = 288,
+    align = 'end',
     open = $bindable(false),
     onopen,
   }: {
@@ -28,6 +32,7 @@
     triggerClass?: string;
     popClass?: string;
     width?: number;
+    align?: 'start' | 'end';
     open?: boolean;
     onopen?: () => void;
   } = $props();
@@ -46,7 +51,7 @@
     if (!target || !pop) return;
     const r = target.getBoundingClientRect();
     const { width: w, height: h } = pop.getBoundingClientRect();
-    const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
+    const left = Math.max(8, Math.min(align === 'start' ? r.left : r.right - w, innerWidth - w - 8));
     let top = r.bottom + 6;
     if (top + h > innerHeight - 8 && r.top - h - 6 > 8) top = r.top - h - 6;
     pop.style.left = `${left}px`;
@@ -80,7 +85,9 @@
       await tick();
       if (!open || !pop?.isConnected) return;
       place();
-      pop.querySelector('input')?.select();
+      const first = pop.querySelector<HTMLElement>('[data-autofocus]');
+      if (first) first.focus();
+      else pop.querySelector('input')?.select();
     } else {
       stopReposition();
       if (pop?.contains(document.activeElement) || document.activeElement === document.body) anchorEl()?.focus();

@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { expiryLabel, presets, presetLabel, toLocalInput, type Expiry } from '../lib/expiry';
-  import { t } from '../lib/i18n.svelte';
+  import { clock } from '../lib/clock.svelte';
+  import { customStart, expiryLabel, presetEnd, presets, presetLabel, type Expiry } from '../lib/expiry';
+  import { formatDateTime, t } from '../lib/i18n.svelte';
   import AccessPopover from './AccessPopover.svelte';
   import DateEditor from './DateEditor.svelte';
   import Icon, { type IconName } from './Icon.svelte';
@@ -22,10 +23,11 @@
   // The editor works on a copy; only Apply writes it back to `value`.
   let draft = $state('');
 
+  /** The moment a preset comes to, so "7 days" needs no counting. */
+  const moment = (d: Date | null) => (d && !Number.isNaN(+d) ? formatDateTime(d.toISOString(), clock.now) : undefined);
+
   function pickCustom() {
-    const tomorrow = new Date(Date.now() + 24 * 3_600_000);
-    tomorrow.setMinutes(0, 0, 0);
-    draft = 'at' in value ? value.at : toLocalInput(tomorrow);
+    draft = customStart(value);
     pop.show();
   }
 </script>
@@ -47,6 +49,7 @@
       {#each presets as p (p)}
         <MenuItem
           checked={'preset' in value && value.preset === p}
+          note={moment(presetEnd(p, clock.now))}
           onclick={() => {
             value = { preset: p };
             close();
@@ -56,6 +59,7 @@
       <div class="sep" role="separator"></div>
       <MenuItem
         checked={custom}
+        note={'at' in value ? moment(new Date(value.at)) : undefined}
         onclick={() => {
           close();
           pickCustom();
@@ -63,7 +67,7 @@
       >
     {/snippet}
   </Menu>
-  <AccessPopover bind:this={pop} bind:open={customOpen} anchor={() => host.querySelector('button')} label={t('expiry.custom').replace('…', '')} popClass="expiry-pop" width={304}>
+  <AccessPopover bind:this={pop} bind:open={customOpen} anchor={() => host.querySelector('button')} label={t('expiry.custom').replace('…', '')} popClass="expiry-pop" width={304} align="start">
     {#snippet children(close)}
       <DateEditor value={draft} onchange={at => { value = { at }; close(); }} oncancel={close} {id} />
     {/snippet}

@@ -2,15 +2,19 @@
   import type { Snippet } from 'svelte';
   import Icon, { type IconName } from './Icon.svelte';
 
+  const id = $props.id();
   let {
     icon,
     checked,
+    note,
     onclick,
     children,
   }: {
     icon?: IconName;
     /** Set for choices in a group; renders a check when true. */
     checked?: boolean;
+    /** What the choice comes to, at the end of the row. It describes the item; the name stays the choice. */
+    note?: string;
     onclick: () => void;
     children: Snippet;
   } = $props();
@@ -21,11 +25,13 @@
   class="item"
   role={checked === undefined ? 'menuitem' : 'menuitemradio'}
   aria-checked={checked}
+  aria-describedby={note ? `${id}-note` : undefined}
   tabindex="-1"
   {onclick}
 >
   {#if icon}<Icon name={icon} class="lead" />{/if}
   <span class="label">{@render children()}</span>
+  {#if note}<span class="item-note" id="{id}-note" aria-hidden="true">{note}</span>{/if}
   {#if checked !== undefined}
     <span class="check" aria-hidden="true">{#if checked}<Icon name="check" stroke={2} />{/if}</span>
   {/if}
@@ -66,6 +72,13 @@
     flex: 1;
     margin: 0;
     font-weight: 400;
+  }
+
+  .item-note {
+    color: var(--text-3);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 
   .check {
