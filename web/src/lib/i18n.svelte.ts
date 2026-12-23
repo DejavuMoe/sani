@@ -96,8 +96,10 @@ const zh = {
   "calendar.hours": "小时",
   "calendar.minutes": "分钟",
   "calendar.done": "完成",
-  "calendar.invalid": "请选择有效的未来日期与时间。",
-  "calendar.zone": "使用当前设备的时区。",
+  "calendar.invalid": "日期或时间不正确",
+  "calendar.past": "这个时间已经过去",
+  "calendar.zone": "本机时区 {zone}",
+  "calendar.summary": "{when}过期 · 本机时区 {zone}",
   "calendar.apply": "应用时间",
   "tags.customColor": "自定义颜色",
   "tags.colorHint": "HEX、RGB、HSL",
@@ -219,6 +221,7 @@ const zh = {
   'access.noLimit': '不限次数',
   'access.visits': '{n} 次',
   'access.unit': '次',
+  'access.common': '常用次数',
   'access.regenerate': '重新生成',
   'access.generate': '生成',
   'access.remove': '移除密码',
@@ -288,6 +291,7 @@ const zh = {
   'expiry.30d': '30 天',
   'expiry.custom': '自定义时间…',
   'expiry.until': '至 {date}',
+  'expiry.in': '{span}后',
 
   'err.url_required': '请输入链接',
   'err.url_invalid': '这看起来不是有效的链接',
@@ -687,8 +691,10 @@ const en: Record<Key, string> & Record<string, string> = {
   "calendar.hours": "Hours",
   "calendar.minutes": "Minutes",
   "calendar.done": "Done",
-  "calendar.invalid": "Choose a valid future date and time.",
-  "calendar.zone": "Uses this device’s time zone.",
+  "calendar.invalid": "That date or time isn’t valid",
+  "calendar.past": "That time has already passed",
+  "calendar.zone": "Local time, {zone}",
+  "calendar.summary": "Expires {when} · Local time, {zone}",
   "calendar.apply": "Apply date and time",
   "tags.customColor": "Custom color",
   "tags.colorHint": "HEX, RGB, HSL",
@@ -812,6 +818,7 @@ const en: Record<Key, string> & Record<string, string> = {
   'access.visits.other': '{n} visits',
   'access.visits': '{n} visits',
   'access.unit': 'visits',
+  'access.common': 'Common limits',
   'access.regenerate': 'Generate a new password',
   'access.generate': 'Generate',
   'access.remove': 'Remove password',
@@ -883,6 +890,7 @@ const en: Record<Key, string> & Record<string, string> = {
   'expiry.30d': '30 days',
   'expiry.custom': 'Pick a time…',
   'expiry.until': 'Until {date}',
+  'expiry.in': 'In {span}',
 
   'err.url_required': 'Enter a URL',
   'err.url_invalid': 'That doesn’t look like a valid URL',
@@ -1296,6 +1304,19 @@ export function formatRelative(iso: string | null | undefined, now: number): str
   if (abs < DAY) return rtf.format(Math.round(diff / HOUR), 'hour');
   if (abs < 30 * DAY) return rtf.format(Math.round(diff / DAY), 'day');
   return formatDate(iso, now);
+}
+
+/** "7 天后" / "in 7 days": how far off a coming time is, in its largest unit. */
+export function formatUntil(at: number, now: number): string {
+  const diff = Math.max(0, at - now);
+  const [n, unit]: [number, Intl.RelativeTimeFormatUnit] =
+    diff < HOUR ? [Math.max(1, Math.round(diff / MIN)), 'minute']
+    : diff < 2 * DAY ? [Math.round(diff / HOUR), 'hour']
+    : diff < 60 * DAY ? [Math.round(diff / DAY), 'day']
+    : diff < 730 * DAY ? [Math.round(diff / (30.44 * DAY)), 'month']
+    : [Math.round(diff / (365.25 * DAY)), 'year'];
+  // Intl sets "7天后"; the presets beside it read "7 天".
+  return new Intl.RelativeTimeFormat(i18n.locale).format(n, unit).replace(/(\d)(?=\p{Script=Han})/u, '$1 ');
 }
 
 export function formatDate(iso: string, now = Date.now()): string {

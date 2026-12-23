@@ -101,6 +101,33 @@ test('the visit limit popover validates before anything is sent', async ({ page 
   await expect(trigger).toHaveText('12 次');
 });
 
+test('the visit limit offers common limits and explains a bad one after a pause', async ({ page }) => {
+  await login(page, 'zh');
+  await page.goto(`${base}/admin/`);
+  const trigger = page.locator('#create-panel-url').locator('button[aria-haspopup="dialog"]').first();
+  const pop = page.getByRole('dialog', { name: '访问上限' });
+  await trigger.click();
+  await expect(pop.getByLabel('访问上限')).toBeFocused();
+  await audit(page);
+  await pop.getByRole('button', { name: '1 次', exact: true }).click();
+  await expect(pop).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveText('1 次');
+  await expect(trigger).toHaveClass(/\bset\b/);
+  await trigger.click();
+  await expect(pop.getByRole('button', { name: '1 次', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const field = pop.getByLabel('访问上限');
+  await field.fill('abc');
+  await expect(pop.locator('.error-text')).toBeVisible();
+  // Done cannot apply it either: the field gets the focus back.
+  await pop.getByRole('button', { name: '确定' }).click();
+  await expect(field).toBeFocused();
+  await field.fill('1,000');
+  await expect(pop.locator('.error-text')).toHaveCount(0);
+  await field.press('Enter');
+  await expect(trigger).toHaveText('1,000 次');
+});
+
 test('unlocking a short URL follows a cross-origin redirect without a form-action violation', async ({ page }) => {
   await login(page);
   const destination = `http://localhost:${new URL(base).port}/robots.txt`;

@@ -380,6 +380,11 @@
     color: var(--text);
   }
 
+  /* A rule that is on shows at a glance, not only by a darker label. */
+  .options :global(.opt.set > .icon:not(.chev)) {
+    color: var(--accent);
+  }
+
   .options :global(.opt:hover),
   .options :global(.opt[aria-expanded='true']) {
     background: var(--surface-2);

@@ -202,3 +202,82 @@ for (const [width, height, fractional = false] of [[1280, 560], [390, 600], [390
     await expect(apply).toBeInViewport();
   });
 }
+
+// A fixed evening late in the year: the calendar crosses a month and a year within a few keys.
+const evening = new Date('2026-12-23T22:19:00+08:00');
+
+test('presets say when they end, and the custom time continues from the chosen one', async ({ page }) => {
+  await page.clock.setFixedTime(evening);
+  await login(page);
+  const panel = page.locator('#create-panel-url');
+  const trigger = panel.getByRole('button', { name: /^Expires(?::|\s)/ });
+  await trigger.click();
+  const item = (name: string) => panel.getByRole('menuitemradio', { name, exact: true });
+  await expect(item('No expiry')).toHaveAccessibleDescription('');
+  await expect(item('1 hour')).toHaveAccessibleDescription(/^Dec 23, 11:19\sPM$/);
+  await expect(item('30 days')).toHaveAccessibleDescription(/^Jan 22, 2027, 10:19\sPM$/);
+  await item('7 days').click();
+  await expect(trigger).toHaveText('In 7 days');
+  const pop = await openExpiry(panel);
+  await expect(pop.getByPlaceholder('YYYY-MM-DD')).toHaveValue('2026-12-30');
+  await expect(pop.getByPlaceholder('HH:mm')).toHaveValue('22:19');
+  // The editor takes the menu's place instead of jumping to the other side.
+  await page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running'));
+  expect(Math.abs((await pop.boundingBox())!.x - (await trigger.boundingBox())!.x)).toBeLessThanOrEqual(1);
+});
+
+test('the calendar works from the keyboard, follows typed dates and stays in the future', async ({ page }) => {
+  await page.clock.setFixedTime(evening);
+  await login(page);
+  const panel = page.locator('#create-panel-url');
+  const trigger = panel.getByRole('button', { name: /^Expires(?::|\s)/ });
+  let pop = await openExpiry(panel);
+  const day = (name: string) => pop.getByRole('button', { name, exact: true });
+  const month = pop.locator('.calendar-head span[aria-live]');
+  const date = pop.getByPlaceholder('YYYY-MM-DD'), time = pop.getByPlaceholder('HH:mm');
+  const previous = day('Previous month'), next = day('Next month');
+
+  // Opening lands on the chosen day, so no phone raises its keyboard over the calendar.
+  await expect(day('December 24, 2026')).toBeFocused();
+  await expect(pop.locator('.calendar button[tabindex="0"]')).toHaveCount(1);
+  await expect(day('December 23, 2026')).toHaveAttribute('aria-current', 'date');
+  await expect(day('December 22, 2026')).toBeDisabled();
+  await expect(previous).toBeDisabled();
+  await expect(pop.locator('.hint')).toHaveText('Expires in 24 hours · Local time, GMT+8');
+
+  // Arrows stop at today and cross into the next month and year.
+  await page.keyboard.press('ArrowLeft'); await expect(day('December 23, 2026')).toBeFocused();
+  await page.keyboard.press('ArrowUp'); await expect(day('December 23, 2026')).toBeFocused();
+  await page.keyboard.press('End'); await expect(day('December 27, 2026')).toBeFocused();
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
+  await expect(day('January 10, 2027')).toBeFocused(); await expect(month).toHaveText('January 2027');
+  await expect(date).toHaveValue('2026-12-24');
+  await page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running'));
+  const height = (await pop.boundingBox())!.height;
+  // February 2027 fills exactly four weeks; the editor keeps its size.
+  await page.keyboard.press('PageDown'); await expect(month).toHaveText('February 2027');
+  expect((await pop.boundingBox())!.height).toBe(height);
+  await page.keyboard.press('Space'); await expect(date).toHaveValue('2027-02-10');
+  await expect(day('February 10, 2027')).toHaveAttribute('aria-pressed', 'true');
+
+  // Stepping back to the current month disables the button without losing focus.
+  await previous.click(); await previous.press('Enter');
+  await expect(month).toHaveText('December 2026'); await expect(previous).toBeDisabled(); await expect(next).toBeFocused();
+  // A day of the next month shown in the last weeks can be picked directly.
+  await day('January 5, 2027').click();
+  await expect(date).toHaveValue('2027-01-05'); await expect(month).toHaveText('January 2027'); await expect(day('January 5, 2027')).toBeFocused();
+
+  await date.fill('2032/2/29'); await expect(month).toHaveText('February 2032');
+  await expect(day('February 29, 2032')).toHaveAttribute('aria-pressed', 'true');
+  // A problem takes the hint's line, so the buttons stay where they are.
+  await date.fill('2026-12-23'); await time.fill('09:00');
+  await expect(pop.getByRole('alert')).toHaveText('That time has already passed');
+  await expect(pop.getByRole('button', { name: 'Apply date and time' })).toBeDisabled();
+  expect((await pop.boundingBox())!.height).toBe(height);
+  await time.fill('25:00'); await expect(pop.getByRole('alert')).toHaveText('That date or time isn’t valid');
+
+  await time.fill('08:30'); await date.fill('2027-01-05');
+  await day('January 5, 2027').focus(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('Enter');
+  await expect(pop).toHaveCount(0); await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveText(/Until Jan 6, 2027, 08:30\sAM/);
+});

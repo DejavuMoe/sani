@@ -19,8 +19,13 @@ export function presetLabel(p: Preset): string {
   return t(`expiry.${p}` as MessageKey);
 }
 
+/** When a preset ends if the link is saved at `now`; null for "never". */
+export function presetEnd(p: Preset, now: number): Date | null {
+  return p === 'never' ? null : new Date(now + durations[p]);
+}
+
 export function toISO(e: Expiry): string | null {
-  if ('preset' in e) return e.preset === 'never' ? null : new Date(Date.now() + durations[e.preset]).toISOString();
+  if ('preset' in e) return presetEnd(e.preset, Date.now())?.toISOString() ?? null;
   const d = new Date(e.at);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
@@ -36,7 +41,7 @@ export function fromISO(iso: string | null): Expiry {
 }
 
 export function expiryLabel(e: Expiry): string {
-  if ('preset' in e) return presetLabel(e.preset);
+  if ('preset' in e) return e.preset === 'never' ? presetLabel(e.preset) : t('expiry.in', { span: presetLabel(e.preset) });
   const d = new Date(e.at);
   return Number.isNaN(d.getTime()) ? t('expiry.custom') : t('expiry.until', { date: formatDateTime(d.toISOString()) });
 }
@@ -45,6 +50,19 @@ export function sameExpiry(a: Expiry, b: Expiry): boolean {
   if ('preset' in a && 'preset' in b) return a.preset === b.preset;
   if ('at' in a && 'at' in b) return a.at === b.at;
   return false;
+}
+
+/** Where the custom time editor starts: the time already set, the end of the
+ * chosen preset, or this hour tomorrow. A time that has passed can't be
+ * applied again, so it starts over too. */
+export function customStart(e: Expiry, now = Date.now()): string {
+  if ('at' in e && validLocalExpiry(e.at, now)) return e.at;
+  const end = 'preset' in e ? presetEnd(e.preset, now) : null;
+  if (end) return toLocalInput(end);
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setMinutes(0, 0, 0);
+  return toLocalInput(tomorrow);
 }
 
 /** Dates as people type them: "2026/1/5", "2026.1.5", "2026年1月5日",

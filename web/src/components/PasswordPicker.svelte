@@ -1,6 +1,7 @@
 <script lang="ts">
   import { generatePassword, validPassword } from '../lib/access';
   import { t } from '../lib/i18n.svelte';
+  import { settled } from '../lib/settled.svelte';
   import AccessPopover from './AccessPopover.svelte';
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
@@ -8,17 +9,18 @@
   let { value = $bindable(''), id }: { value?: string; id: string } = $props();
 
   let draft = $state('');
-  let invalid = $state(false);
+  let input = $state<HTMLInputElement>();
+  const problem = settled(() => draft, (v) => !validPassword(v));
 
   // Opening an empty picker offers a fresh code, selected, so Enter accepts it.
   function onopen() {
     draft = value || generatePassword();
-    invalid = false;
   }
 
   function done(close: () => void) {
     if (!validPassword(draft)) {
-      invalid = true;
+      problem.flush();
+      input?.focus();
       return;
     }
     value = draft.trim();
@@ -45,8 +47,9 @@
       }}
     >
       <label class="title" for="{id}-password">{t('access.password')}</label>
-      <div class={['field', invalid && 'invalid']}>
+      <div class={['field', problem.current && 'invalid']}>
         <input
+          bind:this={input}
           id="{id}-password"
           class="code"
           bind:value={draft}
@@ -54,13 +57,12 @@
           spellcheck="false"
           autocomplete="off"
           autocapitalize="off"
-          aria-invalid={invalid || undefined}
-          aria-describedby={invalid ? `${id}-password-error` : undefined}
-          oninput={() => (invalid = false)}
+          aria-invalid={problem.current || undefined}
+          aria-describedby={problem.current ? `${id}-password-error` : undefined}
         />
-        <Button size="sm" variant="ghost" icon="refresh" aria-label={t('access.regenerate')} onclick={() => ((draft = generatePassword()), (invalid = false))} />
+        <Button size="sm" variant="ghost" icon="refresh" aria-label={t('access.regenerate')} onclick={() => (draft = generatePassword())} />
       </div>
-      {#if invalid}<p class="error-text" id="{id}-password-error">{t('err.password_invalid')}</p>{/if}
+      {#if problem.current}<p class="error-text" id="{id}-password-error">{t('err.password_invalid')}</p>{/if}
       <div class="foot">
         {#if value}<Button size="sm" variant="danger" onclick={() => ((value = ''), close())}>{t('access.remove')}</Button>{/if}
         <span class="gap"></span>
