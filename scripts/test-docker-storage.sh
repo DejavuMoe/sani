@@ -100,7 +100,7 @@ if [ -n "$old_bin" ]; then
     --mount "type=bind,src=$work/api-contract.mjs,dst=/api-contract.mjs,readonly" \
     --tmpfs /full:rw,size=16m,uid=65532,gid=65532,mode=0700 \
     -e TMPDIR=/work -e BIN=/sani -e OLD_BIN=/old-sani -e MOUNT_MARKER="$name" -e SANI_TEST_FULL_DIR=/full \
-    node:26.15.0-alpine3.24 sh -ec 'test "$(cat /work/mount-marker)" = "$MOUNT_MARKER"; node /api-contract.mjs --upgrade; id -u > /work/uid'
+    node:26.15.1-alpine3.24 sh -ec 'test "$(cat /work/mount-marker)" = "$MOUNT_MARKER"; node /api-contract.mjs --upgrade; id -u > /work/uid'
   test "$(sudo cat "$work/upgrade/uid")" = 65532
   test "$(sudo stat -c '%u:%g' "$work/upgrade/uid")" = 65532:65532
   echo 'storage: image binary upgrade and complete snapshot rollback as UID 65532 on bind storage passed'
