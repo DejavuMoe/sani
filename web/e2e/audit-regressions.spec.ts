@@ -349,8 +349,11 @@ test('a failed favicon is retried after editing the host', async ({ page }) => {
   expect((await missing).status()).toBe(404);
   await expect(row.locator('.letter')).toBeVisible();
   await row.locator('button.main').press('e');
-  await row.locator('[id^="edit-url-"]').fill('https://example.net/updated');
-  await row.getByRole('button', { name: 'Save', exact: true }).click();
+  const url = row.locator('[id^="edit-url-"]');
+  await url.fill('https://example.net/updated');
+  // The detail panel is still sliding open; a click on Save can miss it.
+  await url.press('Control+Enter');
+  await expect(row.locator('form.editor')).toHaveCount(0);
   const icon = row.locator('img.fav');
   await expect(icon).toHaveAttribute('src', '/api/admin/v1/favicons/example.net');
   await expect(icon).toHaveJSProperty('naturalWidth', 16);
