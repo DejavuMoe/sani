@@ -2,6 +2,19 @@
 
 <p class="lead">Every release’s changes are recorded here. Versions follow <a href="./versioning">semantic versioning</a>; from v1.0.0, documented public contracts stay compatible within each major version. Breaking changes include upgrade instructions here.</p>
 
+## v2.0.5
+
+2026-12-23 · Rework how expiry, visit limit and access password are set, fix the Vite advisory GHSA-p4f5-76q4-ffq7 in the docs site’s development dependencies, and update Go, Node and CI dependencies.
+
+Upgrading from v2.0.0–v2.0.4 requires no database migration. The database remains on schema 7, and the HTTP API, configuration and CLI stay compatible. Take a [complete stopped-service backup](../guide/operations#backup-files) before upgrading.
+
+- Expiry menu: each duration shows the moment it comes to, and a custom time already set shows in the menu too; the button then reads “In 7 days” rather than “7 days”. The custom time popover opens aligned with the menu instead of jumping to the other side, and starts from the end of the chosen duration. Editing a link that has expired starts from tomorrow rather than from a past date.
+- Calendar: fix the calendar not turning to a typed date; mark today, and disable past days and months; always show six weeks, so changing the month moves neither buttons nor fields, and days of the neighboring months can be picked directly. The whole calendar is one <kbd>Tab</kbd> stop with arrow keys, Home, End, <kbd>PageUp</kbd> and <kbd>PageDown</kbd>; Space picks and Enter applies. Opening focuses the chosen day, so phones no longer raise a keyboard over the calendar.
+- Messages: the line under the fields says how far off the time is and the time zone offset, instead of only naming the device time zone. Errors tell a time that has passed from one that isn’t valid, and use the same line, so the buttons below no longer shift.
+- Visit limit and password: 1, 10 and 100 visits are one click away. Format problems in both now show after a short pause like in every other field, and focus returns to the field when “Done” can’t apply it. Icons in the accent color mark the expiry, limit and password that are set.
+- Security and dependencies: the docs site’s Vite moves to 6.4.6, which fixes GHSA-p4f5-76q4-ffq7. It only affects the local development server; the admin app and release artifacts are not affected. Update `golang.org/x/crypto` to v0.62.0, `golang.org/x/net` to v0.65.0, `modernc.org/sqlite` to v1.64.0, Node to 26.15.1, the Go build image and CI actions.
+- Tests: add unit and browser tests for expiry calculations, relative times and calendar keyboard use, and fix an intermittent failure in the icon retry test, where a click on Save could miss while the details were still sliding open.
+
 ## v2.0.4
 
 2026-12-14 · Fix cross-origin redirects after password unlock, selection and command palette state races, file upload cancel button styling, parallel Settings saves and backend/accessibility edge cases, and remove proven unused legacy code and redundant tests.
